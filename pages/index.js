@@ -386,7 +386,7 @@ export default function MeetingKanban() {
         body: JSON.stringify({
           transcript,
           title,
-          date: new Date().toISOString().split('T')[0]
+          date: new Date().toLocaleDateString('en-CA')   // the browser's calendar date, not UTC
         })
       });
 
@@ -441,7 +441,7 @@ export default function MeetingKanban() {
           body: JSON.stringify({
             transcript: file.transcript,
             title: file.title,
-            date: new Date().toISOString().split('T')[0]
+            date: new Date().toLocaleDateString('en-CA')   // the browser's calendar date, not UTC
           })
         });
 

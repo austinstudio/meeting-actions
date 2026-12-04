@@ -7,6 +7,7 @@ import { kv } from '@vercel/kv';
 import { addMeetingWithTasks } from '../../lib/meeting-store';
 import { notifyIngestFailure } from '../../lib/alerts';
 import { requireAuth } from '../../lib/auth';
+import { calendarDate } from '../../lib/calendar-date.mjs';
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
@@ -169,7 +170,7 @@ An action item MUST have ALL of these characteristics:
 - "End of month" or "EOM" → Last day of current month
 - "ASAP" → Tomorrow
 - No date mentioned → Estimate based on urgency (HIGH=2 days, MEDIUM=1 week, LOW=2 weeks)
-- Today's date is: ${new Date().toISOString().split('T')[0]}
+- Today's date is: ${calendarDate()}
 
 ## Follow-up vs Action:
 - FOLLOW-UP: Requires contacting or waiting on a specific person ("check with Sarah", "waiting for John's response", "need approval from manager")
@@ -333,7 +334,7 @@ export default async function handler(req, res) {
 
       // Try to extract date from title first, then fall back to provided date, then today
       const extractedDate = parseDateFromTitle(title) || parseDateFromTitle(meetingTitle);
-      const meetingDate = extractedDate || date || new Date().toISOString().split('T')[0];
+      const meetingDate = extractedDate || date || calendarDate();
 
       const meeting = {
         id: meetingId,

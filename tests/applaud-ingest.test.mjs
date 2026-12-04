@@ -4,10 +4,12 @@ import { applaudMeetingDate, applaudDurationLabel, findApplaudDuplicate, applaud
 
 const now = new Date('2026-09-08T14:30:00Z');
 
-test('meeting date comes from the recording start, falling back to today', () => {
+test('meeting date comes from the recording start in the owner\'s zone, falling back to today', () => {
   assert.equal(applaudMeetingDate(Date.parse('2026-09-08T13:31:10Z'), now), '2026-09-08');
   assert.equal(applaudMeetingDate(undefined, now), '2026-09-08');
   assert.equal(applaudMeetingDate(0, now), '2026-09-08');
+  // 00:22 UTC on Dec 4 is 7:22 PM Eastern on Dec 3 — the recording belongs to Dec 3.
+  assert.equal(applaudMeetingDate(Date.parse('2026-12-04T00:22:00Z'), now), '2026-12-03');
 });
 
 test('duration label prefers Gemini, else rounds Applaud ms to minutes, else null', () => {

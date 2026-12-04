@@ -8,6 +8,7 @@ import { kv } from '@vercel/kv';
 import { addMeetingWithTasks, findMatchingMeeting, getMeetings as loadMeetings } from '../../lib/meeting-store';
 import { notifyIngestFailure } from '../../lib/alerts';
 import { extractText } from 'unpdf';
+import { calendarDate } from '../../lib/calendar-date.mjs';
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
@@ -106,7 +107,7 @@ An action item MUST have ALL of these characteristics:
 - "End of month" or "EOM" → Last day of current month
 - "ASAP" → Tomorrow
 - No date mentioned → Estimate based on urgency (HIGH=2 days, MEDIUM=1 week, LOW=2 weeks)
-- Today's date is: ${new Date().toISOString().split('T')[0]}
+- Today's date is: ${calendarDate()}
 
 ## Follow-up vs Action:
 - FOLLOW-UP: Requires contacting or waiting on a specific person ("check with Sarah", "waiting for John's response", "need approval from manager")
@@ -212,7 +213,7 @@ export default async function handler(req, res) {
 
     // Same recording may already be on the board from Applaud (it runs alongside AutoFlow emails).
     {
-      const emailDate = date ? new Date(date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
+      const emailDate = calendarDate(date ? new Date(date) : new Date());
       const viaApplaud = findMatchingMeeting(await loadMeetings(), { title: subject, date: emailDate, sources: ['applaud'] });
       if (viaApplaud) {
         console.log(`Inbound email: "${subject}" matches Applaud meeting ${viaApplaud.id} (${viaApplaud.date}); skipping`);
@@ -313,7 +314,7 @@ export default async function handler(req, res) {
     // 5. Store meeting and tasks in KV
     const meetingId = `m_${Date.now()}`;
     const meetingTitle = extracted.meeting?.title || `Email: ${subject}`;
-    const meetingDate = date ? new Date(date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
+    const meetingDate = calendarDate(date ? new Date(date) : new Date());
     const sourceLabel = `Email: ${subject}`;
 
     const meeting = {
