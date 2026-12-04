@@ -134,7 +134,9 @@ async function handler(req, res) {
   const people = await getKnownPeople(userId);
   let extracted;
   try {
-    ({ extracted } = await extractWithGemini(transcriptText, { people }));
+    // Relative deadlines ("by Friday") are resolved against the day of the meeting, not the day this
+    // webhook happens to arrive: a transcript can be delivered hours or weeks late (hold, retry, resend).
+    ({ extracted } = await extractWithGemini(transcriptText, { people, today: meetingDate }));
   } catch (err) {
     // 502 so Applaud retries (5 s / 30 s / 2 min); the alert tells the owner if all three fail.
     console.error('Applaud webhook: Gemini extraction failed:', err);

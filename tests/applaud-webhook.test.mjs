@@ -66,7 +66,7 @@ async function routeHarness({ env = {}, extracted = EXTRACTED, reattributed = []
     'applaud-ingest.mjs': applaudIngest,
     extract: {
       getKnownPeople: async () => [],
-      extractWithGemini: async (text, opts) => { geminiCalls.push({ chars: text.length, people: opts?.people }); return { extracted }; },
+      extractWithGemini: async (text, opts) => { geminiCalls.push({ chars: text.length, people: opts?.people, today: opts?.today }); return { extracted }; },
       reattributeWithGemini: async (text, tasks, opts) => { reattributeCalls.push({ chars: text.length, ids: tasks.map(t => t.id), participants: opts?.participants }); if (reattributed instanceof Error) throw reattributed; return typeof reattributed === 'function' ? reattributed(tasks) : reattributed; },
       buildTaskRecords: (tasks, { userId, meetingId, sourceLabel, createdAt }) => (tasks || []).map((t, i) => ({ id: `t_${meetingId}_${i}`, userId, meetingId, task: t.task, owner: t.owner, source: sourceLabel, createdAt, status: 'uncategorized' })),
     },
@@ -120,6 +120,22 @@ async function seedRoster(kv) {
   ]);
   await relationshipsStore.addToRoster(kv, USER, { contactId: 'c_nikesh', list: 'crew' });
 }
+
+test('transcript_ready: relative due dates are resolved against the meeting day, not the delivery day', async () => {
+  // A recording from weeks ago delivered today (resend, retry after an outage) must not have "by Friday"
+  // read as this coming Friday.
+  const { post, geminiCalls } = await routeHarness();
+  const old = { ...RECORDING, id: 'rec-old', start_time_ms: Date.parse('2026-09-10T15:00:00Z'), end_time_ms: Date.parse('2026-09-10T15:52:00Z') };
+  const res = await post(ready({ recording: old }));
+  assert.equal(res.statusCode, 200);
+  assert.equal(geminiCalls.length, 1);
+  assert.equal(geminiCalls[0].today, '2026-09-10', 'the extractor is told the meeting date in the owner\'s time zone');
+
+  // 02:30 UTC on the 11th is still the evening of the 10th for the owner (America/New_York).
+  const late = { ...RECORDING, id: 'rec-late', start_time_ms: Date.parse('2026-09-11T02:30:00Z'), end_time_ms: Date.parse('2026-09-11T03:00:00Z') };
+  await post(ready({ recording: late }));
+  assert.equal(geminiCalls[1].today, '2026-09-10');
+});
 
 test('transcript_ready: payload participants and meeting_source are stored over Gemini\'s guessed list', async () => {
   const { kv, post, geminiCalls } = await routeHarness();

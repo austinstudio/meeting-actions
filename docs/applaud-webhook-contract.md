@@ -22,7 +22,7 @@ Every event carries `X-Applaud-Signature: sha256=<hex HMAC-SHA256 of the raw JSO
 | Field | Server use |
 | --- | --- |
 | `recording.id` | Stored as `plaudRecordingId`; the identity for duplicates and for `transcript_updated`. |
-| `recording.filename`, `start_time_ms`, `duration_ms` | Title fallback, meeting date (UTC), duration label, `plaudStartTimeMs`. |
+| `recording.filename`, `start_time_ms`, `duration_ms` | Title fallback, meeting date (owner's time zone, `TASKS_TIMEZONE`), duration label, `plaudStartTimeMs`. The meeting date is also the reference day for relative deadlines in extraction ("by Friday"), so a transcript delivered late (hold, retry, resend) is dated from the meeting, not from the delivery. |
 | `content.transcript_text` | Stored in `meeting:<id>:transcript`; `transcriptLength` / `hasTranscript` on the meeting. Must be ≥ 120 chars on `transcript_ready`. |
 | `participants` | Strings only; trimmed, de-duplicated case-insensitively, at most 100 entries of 120 chars. When at least one survives it is stored as the meeting's `participants` and Gemini's guessed list is discarded; otherwise Gemini's list (`transcript_ready`) or the stored list (`transcript_updated`) is kept. Stored as sent — "Last, First" is not rewritten; Relationships matches either form against roster contacts. |
 | `meeting_source` | Stored as `meetingSource` (string, max 40 chars) or `null`. |
