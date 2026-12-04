@@ -2,6 +2,7 @@
 // AI Assistant endpoint for conversational queries about tasks and meetings
 
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { GEMINI_MODEL } from '../../lib/extract';
 import { kv } from '@vercel/kv';
 import { requireAuth } from '../../lib/auth';
 import { buildContext } from '../../lib/ai-context';
@@ -87,7 +88,7 @@ export default async function handler(req, res) {
     const { context, tasks, meetings } = buildContext(userTasks, userMeetings);
 
     // Initialize the model
-    const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+    const model = genAI.getGenerativeModel({ model: GEMINI_MODEL });
 
     // Build conversation history for multi-turn
     const chatHistory = history.map(msg => ({

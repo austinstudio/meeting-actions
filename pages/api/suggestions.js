@@ -2,6 +2,7 @@
 // AI-powered smart suggestions endpoint
 
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { GEMINI_MODEL } from '../../lib/extract';
 import { kv } from '@vercel/kv';
 import { requireAuth } from '../../lib/auth';
 import { buildContext } from '../../lib/ai-context';
@@ -126,7 +127,7 @@ export default async function handler(req, res) {
     const { context } = buildContext(userTasks, userMeetings);
 
     try {
-      const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+      const model = genAI.getGenerativeModel({ model: GEMINI_MODEL });
       const result = await model.generateContent(SUGGESTIONS_PROMPT + context);
       const response = await result.response;
       let text = response.text().trim();
