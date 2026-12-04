@@ -2,6 +2,7 @@
 // Runs daily at 10am ET via Vercel Cron. Builds a task digest and sends it to ntfy.
 
 import { kv } from '@vercel/kv';
+import { importsLine } from '../../../lib/digest-lines.mjs';
 
 const NTFY_TOPIC = 'ma-builds-notify-07211976';
 const NTFY_URL = `https://ntfy.sh/${NTFY_TOPIC}`;
@@ -73,12 +74,6 @@ export default async function handler(req, res) {
     // Total active tasks
     const activeTasks = tasks.filter(t => t.status !== 'done');
 
-    // Meetings imported in last 24 hours
-    const recentMeetings = meetings.filter(m => {
-      if (!m.processedAt) return false;
-      return (now - new Date(m.processedAt)) < 86400000;
-    });
-
     // --- Build message ---
     const lines = [];
 
@@ -93,9 +88,9 @@ export default async function handler(req, res) {
     if (uncategorized.length > 0) {
       lines.push(`Inbox: ${uncategorized.length} unsorted`);
     }
-    if (recentMeetings.length > 0) {
-      lines.push(`Imports: ${recentMeetings.length} in last 24h`);
-    }
+    // Always printed, with the age of the newest import, so a dead recorder reads as a stale line
+    // instead of a missing one.
+    lines.push(importsLine(meetings, now));
     lines.push('');
 
     // Overdue

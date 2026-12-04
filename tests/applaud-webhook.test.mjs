@@ -137,6 +137,39 @@ test('transcript_ready: relative due dates are resolved against the meeting day,
   assert.equal(geminiCalls[1].today, '2026-09-10');
 });
 
+test('transcript_ready: a long recording with almost no transcript is acknowledged and raises an alert', async () => {
+  // A recorder that captured silence produces exactly this. Applaud treats the 200 as delivered, so
+  // without the alert a whole meeting would vanish quietly.
+  const { kv, post, geminiCalls, alerts } = await routeHarness();
+  const silent = { ...RECORDING, id: 'rec-silent', filename: 'A private title', duration_ms: 45 * 60_000 };
+  const res = await post(ready({ recording: silent, content: { transcript_text: 'Thank you. Bye.' } }));
+  assert.equal(res.statusCode, 200, 'still acknowledged: a retry cannot help');
+  assert.equal(res.body.skipped, true);
+  assert.equal(geminiCalls.length, 0);
+  assert.equal(kv.meetings().length, 0);
+  assert.equal(alerts.length, 1);
+  const [source, error, detail] = alerts[0];
+  assert.equal(source, 'applaud-webhook');
+  assert.match(error.message, /Silent recording: 45 min on 2026-10-14 arrived with a 15-character transcript/);
+  assert.deepEqual(Object.keys(detail), ['recordingId'], 'only the recording id travels with the alert');
+  assert.equal(detail.recordingId, 'rec-silent');
+  assert.ok(!JSON.stringify(alerts[0]).includes('A private title') && !error.message.includes('private'), 'the title never goes into the alert');
+
+  const empty = await post(ready({ recording: { ...silent, id: 'rec-empty' }, content: { transcript_text: '   ' } }));
+  assert.equal(empty.statusCode, 200);
+  assert.equal(alerts.length, 2, 'an empty transcript on a long recording alerts too');
+});
+
+test('transcript_ready: a short pocket recording with a few words is skipped without an alert', async () => {
+  const { post, alerts, geminiCalls } = await routeHarness();
+  const pocket = { ...RECORDING, id: 'rec-pocket', duration_ms: 40_000 };
+  const res = await post(ready({ recording: pocket, content: { transcript_text: 'Hello? Hello.' } }));
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.skipped, true);
+  assert.equal(alerts.length, 0);
+  assert.equal(geminiCalls.length, 0);
+});
+
 test('transcript_ready: payload participants and meeting_source are stored over Gemini\'s guessed list', async () => {
   const { kv, post, geminiCalls } = await routeHarness();
   const res = await post(ready({ participants: TEAMS, meeting_source: 'teams' }));

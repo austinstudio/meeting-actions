@@ -41,6 +41,25 @@ export const config = {
 // extract, and asking Gemini for JSON on them fails (500 + alert noise), so acknowledge and skip.
 const MIN_TRANSCRIPT_CHARS = 120;
 
+// A long recording with next to no transcript is not a pocket recording: the recorder captured
+// silence (a missing audio permission, a stalled tap). It is still acknowledged with 200, because a
+// retry cannot help, but the owner hears about it. Applaud counts any 2xx as delivered, so without
+// this a silent meeting disappears without a trace.
+const SILENT_RECORDING_MIN_MS = 5 * 60_000;
+
+async function alertIfSilentRecording(recording, chars) {
+  const durationMs = Number(recording?.duration_ms) || 0;
+  if (durationMs < SILENT_RECORDING_MIN_MS) return;
+  const minutes = Math.round(durationMs / 60_000);
+  const when = applaudMeetingDate(Number(recording?.start_time_ms) || null);
+  // No title in the alert: it goes through a third-party push service.
+  await notifyIngestFailure(
+    'applaud-webhook',
+    new Error(`Silent recording: ${minutes} min on ${when} arrived with a ${chars}-character transcript. Check the recorder's audio.`),
+    { recordingId: recording?.id || null },
+  );
+}
+
 function verifySignature(rawBody, signature, secret) {
   if (!secret) return true; // No secret configured — allow through
   if (!signature) return false;
@@ -86,9 +105,13 @@ async function handler(req, res) {
   if (event !== 'transcript_ready') return skipped(res, `event=${event}`);
 
   const transcriptText = typeof content?.transcript_text === 'string' ? content.transcript_text.trim() : '';
-  if (!transcriptText) return skipped(res, 'no transcript_text');
+  if (!transcriptText) {
+    await alertIfSilentRecording(recording, 0);
+    return skipped(res, 'no transcript_text');
+  }
   if (transcriptText.length < MIN_TRANSCRIPT_CHARS) {
     console.log(`Applaud webhook: skipping "${recording?.filename}" (${transcriptText.length} chars, too short)`);
+    await alertIfSilentRecording(recording, transcriptText.length);
     return skipped(res, 'transcript too short', { chars: transcriptText.length });
   }
 
