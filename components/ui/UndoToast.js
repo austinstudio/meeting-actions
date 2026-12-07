@@ -5,7 +5,7 @@ import { RotateCcw, X } from 'lucide-react';
 export default function UndoToast({ toast, onUndo, onDismiss }) {
   if (!toast) return null;
   return (
-    <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-3 w-full max-w-md pointer-events-none" role="status" aria-live="polite">
+    <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-3 w-full max-w-md pointer-events-none" role="status" aria-live="polite">
       <div className="pointer-events-auto flex items-center gap-3 rounded-lg bg-slate-900 dark:bg-neutral-800 text-white shadow-xl border border-slate-700 dark:border-neutral-600 pl-4 pr-2 py-2">
         <span className="flex-1 min-w-0 text-sm truncate">{toast.message}</span>
         {toast.taskId && <button

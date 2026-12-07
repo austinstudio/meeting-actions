@@ -6,7 +6,7 @@ import { Calendar, Clock, CheckCircle2, RefreshCw, Plus, FileText, X, Users, Tra
 import { APP_VERSION, FEATURES, getNewFeatures, getAllFeatures } from '../lib/features';
 
 import { DEFAULT_COLUMNS, COLUMN_COLORS, priorityColors, isCurrentUser } from '../components/constants';
-import { parseDueDate, isOverdue, tagOptions } from '../lib/board-helpers.mjs';
+import { parseDueDate, isOverdue, daysLate, tagOptions } from '../lib/board-helpers.mjs';
 import Column from '../components/task/Column';
 import MeetingCard from '../components/meeting/MeetingCard';
 import EditMeetingModal from '../components/meeting/EditMeetingModal';
@@ -16,7 +16,7 @@ import PasteModal from '../components/meeting/PasteModal';
 import EditTaskModal from '../components/task/EditTaskModal';
 import AddTaskModal from '../components/task/AddTaskModal';
 import AskAIModal from '../components/ai/AskAIModal';
-import SmartSuggestionsBar from '../components/ai/SmartSuggestionsBar';
+import SuggestionsPanel, { SuggestionsButton, useSuggestions } from '../components/ai/SmartSuggestionsBar';
 // PeopleGlossaryModal removed — replaced by /contacts page
 import WhatsNewModal from '../components/ui/WhatsNewModal';
 import ConfirmModal from '../components/ui/ConfirmModal';
@@ -26,6 +26,7 @@ import MobileFilterSheet from '../components/ui/MobileFilterSheet';
 import SearchInput from '../components/ui/SearchInput';
 import UndoToast from '../components/ui/UndoToast';
 import SyncStatus from '../components/ui/SyncStatus';
+import HeaderStat from '../components/ui/HeaderStat';
 import useIsMobile from '../hooks/useIsMobile';
 import MobileTriage from '../components/mobile/MobileTriage';
 import MobileBoard from '../components/mobile/MobileBoard';
@@ -80,6 +81,7 @@ export default function MeetingKanban() {
   const [showColumnModal, setShowColumnModal] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [confirmModal, setConfirmModal] = useState({ isOpen: false });
+  const suggestionsState = useSuggestions(tasks, loading);
   // Undo strip for the last task moved to the trash: { taskId, message }.
   const [undoToast, setUndoToast] = useState(null);
   const undoTimer = useRef(null);
@@ -1065,6 +1067,11 @@ export default function MeetingKanban() {
     total: tasks.filter(t => !t.archived && !t.deleted).length,
     mine: tasks.filter(t => isCurrentUser(t.owner, currentUser) && !t.archived && !t.deleted).length,
     overdue: tasks.filter(t => isOverdue(t) && !t.archived && !t.deleted).length,
+    dueToday: tasks.filter(t => {
+      const due = parseDueDate(t.dueDate);
+      return due && daysLate(t.dueDate) === 0 && due.getTime() <= Date.now() && t.status !== 'done' && !t.archived && !t.deleted;
+    }).length,
+    inbox: unfiledTasks.length,
     archived: tasks.filter(t => t.archived && !t.deleted).length,
     trash: tasks.filter(t => t.deleted).length,
   };
@@ -1075,28 +1082,24 @@ export default function MeetingKanban() {
     count: tasks.filter(t => t.status === col.id && !t.archived && !t.deleted).length
   }));
 
-  // Color mapping for stats display
-  const statColors = {
-    slate: 'text-slate-800 dark:text-neutral-200',
-    blue: 'text-blue-600 dark:text-blue-400',
-    amber: 'text-amber-600 dark:text-amber-400',
-    emerald: 'text-emerald-600 dark:text-emerald-400',
-    purple: 'text-purple-600 dark:text-purple-400',
-    rose: 'text-rose-600 dark:text-rose-400',
-    indigo: 'text-indigo-600 dark:text-orange-500',
-    teal: 'text-teal-600 dark:text-teal-400',
+  // The Inbox stat jumps to its column: there is no status filter, and the column is the inbox.
+  const jumpToColumn = (columnId) => {
+    const el = typeof document !== 'undefined' ? document.getElementById(`board-column-${columnId}`) : null;
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+    el.querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-black transition-colors">
+    <div className="h-dvh flex flex-col overflow-hidden bg-slate-50 dark:bg-black transition-colors">
       <Head>
         <title>{stats.overdue > 0 ? `Meeting Actions · ${stats.overdue} overdue` : 'Meeting Actions'}</title>
       </Head>
       <div className="sr-only" role="status" aria-live="polite">{liveStatus}</div>
       {/* Header */}
-      <header className="bg-white dark:bg-neutral-950 border-b border-slate-200 dark:border-neutral-800 px-4 md:px-6 py-3 md:py-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
+      <header className="shrink-0 bg-white dark:bg-neutral-950 border-b border-slate-200 dark:border-neutral-800 px-4 md:px-6 py-3">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
             {/* Mobile menu button */}
             <button
               onClick={() => setMobileMenuOpen(true)}
@@ -1104,42 +1107,56 @@ export default function MeetingKanban() {
             >
               <Menu size={20} />
             </button>
-            <div>
-              <h1 className="text-lg md:text-xl font-bold text-slate-900 dark:text-white">Meeting Actions</h1>
-              <p className="text-sm text-slate-500 dark:text-neutral-400 mt-0.5 hidden md:block">Extract and track action items from your meetings</p>
+            <div className="min-w-0">
+              <h1 className="text-lg md:text-xl font-bold text-slate-900 dark:text-white whitespace-nowrap">Meeting Actions</h1>
+              <p className="text-sm text-slate-500 dark:text-neutral-400 mt-0.5 hidden xl:block truncate">Extract and track action items from your meetings</p>
             </div>
           </div>
-          <div className="flex items-center gap-3 md:gap-6">
+          <div className="flex items-center gap-2 md:gap-4 shrink-0">
             {/* Refresh, with how long ago the board was synced (UX-14) */}
             <SyncStatus lastSynced={lastSynced} loading={loading} error={error} onRefresh={fetchData} />
 
             {/* Divider - hidden on mobile */}
-            <div className="w-px h-10 bg-slate-200 dark:bg-neutral-800 hidden lg:block" />
+            <div className="w-px h-10 bg-slate-200 dark:bg-neutral-800 hidden md:block" />
 
-            {/* Stats - hidden on mobile, show on lg+ */}
-            <div className="hidden lg:flex items-center gap-4 text-sm">
-              <div className="text-center">
-                <div className="text-2xl font-bold text-indigo-600 dark:text-orange-500">{stats.mine}</div>
-                <div className="text-xs text-slate-500 dark:text-neutral-400">My Tasks</div>
-              </div>
-              {columnStats.map(col => (
-                <div key={col.id} className="text-center">
-                  <div className={`text-2xl font-bold ${statColors[col.color] || 'text-slate-800 dark:text-slate-200'}`}>{col.count}</div>
-                  <div className="text-xs text-slate-500 dark:text-neutral-400">{col.label}</div>
-                </div>
-              ))}
-              {stats.overdue > 0 && (
-                <div className="text-center">
-                  <div className="text-2xl font-bold text-rose-600 dark:text-rose-400">{stats.overdue}</div>
-                  <div className="text-xs text-slate-500 dark:text-neutral-400">Overdue</div>
-                </div>
-              )}
+            {/* Four counters that drive a decision; each one is a filter (UX-10). Per-column counts live
+                on the column headers. */}
+            <div className="hidden md:flex items-center gap-1">
+              <HeaderStat
+                value={stats.mine}
+                label="My Tasks"
+                active={view === 'mine'}
+                onClick={() => setView(view === 'mine' ? 'all' : 'mine')}
+                title="Show only tasks I own"
+              />
+              <HeaderStat
+                value={stats.inbox}
+                label="Inbox"
+                onClick={() => jumpToColumn('uncategorized')}
+                title="Jump to the Uncategorized column"
+              />
+              <HeaderStat
+                value={stats.dueToday}
+                label="Due today"
+                tone={stats.dueToday > 0 ? 'warning' : 'neutral'}
+                active={dueDateFilter === 'today'}
+                onClick={() => setDueDateFilter(dueDateFilter === 'today' ? null : 'today')}
+                title="Show tasks due today"
+              />
+              <HeaderStat
+                value={stats.overdue}
+                label="Overdue"
+                tone={stats.overdue > 0 ? 'danger' : 'neutral'}
+                active={dueDateFilter === 'overdue'}
+                onClick={() => setDueDateFilter(dueDateFilter === 'overdue' ? null : 'overdue')}
+                title="Show overdue tasks"
+              />
             </div>
 
             {/* User Menu */}
             {session && (
               <div
-                className="relative group"
+                className="relative group shrink-0"
                 onKeyDown={(e) => {
                   if (e.key === 'Escape' && e.currentTarget.contains(document.activeElement)) document.activeElement.blur();
                 }}
@@ -1151,9 +1168,9 @@ export default function MeetingKanban() {
                   aria-haspopup="menu"
                 >
                   {session.user?.image ? (
-                    <img src={session.user.image} alt="" className="w-7 h-7 rounded-full" />
+                    <img src={session.user.image} alt="" className="w-7 h-7 min-w-7 rounded-full" />
                   ) : (
-                    <div className="w-7 h-7 rounded-full bg-indigo-100 dark:bg-orange-500/20 flex items-center justify-center text-sm font-medium text-indigo-600 dark:text-orange-500">
+                    <div className="w-7 h-7 min-w-7 rounded-full bg-indigo-100 dark:bg-orange-500/20 flex items-center justify-center text-sm font-medium text-indigo-600 dark:text-orange-500">
                       {session.user?.email?.[0].toUpperCase()}
                     </div>
                   )}
@@ -1271,7 +1288,7 @@ export default function MeetingKanban() {
         </div>
       </header>
 
-      <div className="flex pb-20">
+      <div className="flex flex-1 min-h-0">
         {/* Mobile sidebar backdrop */}
         {mobileMenuOpen && (
           <div
@@ -1287,7 +1304,7 @@ export default function MeetingKanban() {
           w-64
           transform ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0
           border-r border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-950
-          h-full md:h-[calc(100vh-93px)]
+          h-full md:h-auto
           transition-all duration-300 ease-in-out flex flex-col overflow-hidden
         `}>
           {sidebarCollapsed ? (
@@ -1552,7 +1569,7 @@ export default function MeetingKanban() {
         </aside>
 
         {/* Main Content */}
-        <main className={`flex-1 h-[calc(100vh-73px)] md:h-[calc(100vh-93px)] flex flex-col ${isMobile ? '' : 'p-3 md:p-6 overflow-x-auto'}`}>
+        <main className={`flex-1 min-w-0 min-h-0 flex flex-col ${isMobile ? '' : 'p-3 md:p-6 overflow-x-auto'}`}>
           {isMobile ? (
             mobileView === 'triage' && unfiledTasks.length > 0 ? (
               <MobileTriage
@@ -1697,6 +1714,8 @@ export default function MeetingKanban() {
               )}
             </div>
 
+            <SuggestionsButton state={suggestionsState} />
+
             <button
               onClick={() => setShowAskAI(true)}
               className="flex items-center gap-2 px-3 py-1.5 text-sm bg-gradient-to-r from-indigo-500 to-purple-500 dark:from-orange-500 dark:to-amber-500 text-white rounded-lg hover:from-indigo-600 hover:to-purple-600 dark:hover:from-orange-600 dark:hover:to-amber-600 transition-all shadow-sm whitespace-nowrap"
@@ -1714,11 +1733,13 @@ export default function MeetingKanban() {
             </button>
           </div>
 
+          <SuggestionsPanel state={suggestionsState} tasks={tasks} onEditTask={(task) => setEditingTask(task)} />
+
           {/* Kanban Board */}
           <h2 className="sr-only">Board</h2>
           <div className="flex gap-3 md:gap-4 flex-1 min-h-0 overflow-x-auto snap-x snap-mandatory md:snap-none pb-2 -mx-3 px-3 md:mx-0 md:px-0">
             {columns.sort((a, b) => a.order - b.order).map(column => (
-              <div key={column.id} className="relative group snap-start w-[85vw] md:w-auto">
+              <div key={column.id} id={`board-column-${column.id}`} className="relative group snap-start scroll-ml-3 w-[85vw] md:w-auto">
                 <Column
                   column={column}
                   tasks={filteredTasks}
@@ -1871,16 +1892,6 @@ export default function MeetingKanban() {
       />
 
       <UndoToast toast={undoToast} onUndo={handleUndoDelete} onDismiss={dismissUndoToast} />
-
-      {/* Floating AI Suggestions Bar — hidden on mobile to avoid covering triage/board actions */}
-      {!isMobile && (
-        <SmartSuggestionsBar
-          tasks={tasks}
-          meetings={meetings}
-          loading={loading}
-          onEditTask={(task) => setEditingTask(task)}
-        />
-      )}
     </div>
   );
 }

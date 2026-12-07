@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Sparkles, ChevronUp, ChevronDown, X, AlertTriangle, Star, MessageCircle, Eye } from 'lucide-react';
+import { Sparkles, ChevronUp, ChevronDown, AlertTriangle, Star, MessageCircle, Eye } from 'lucide-react';
 
 const TYPE_CONFIG = {
   OVERDUE_REMINDER: {
@@ -25,15 +25,17 @@ const TYPE_CONFIG = {
   },
 };
 
-export default function SmartSuggestionsBar({ tasks, meetings, loading, onEditTask }) {
+/**
+ * Fetches the AI suggestions once the tasks are loaded, and holds the open/dismissed state shared by
+ * the button in the filter row and the panel above the board.
+ */
+export function useSuggestions(tasks, loading) {
   const [suggestions, setSuggestions] = useState([]);
   const [isExpanded, setIsExpanded] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isDismissed, setIsDismissed] = useState(false);
   const [hasFetched, setHasFetched] = useState(false);
-  const scrollRef = useRef(null);
 
-  // Fetch suggestions once when tasks are loaded
   useEffect(() => {
     if (hasFetched || loading) return;
 
@@ -59,83 +61,85 @@ export default function SmartSuggestionsBar({ tasks, meetings, loading, onEditTa
     fetchSuggestions();
   }, [tasks, loading, hasFetched]);
 
+  const available = !isDismissed && (isLoading || suggestions.length > 0);
+  return {
+    suggestions, isLoading, available,
+    isExpanded: available && isExpanded,
+    toggle: () => setIsExpanded(open => !open),
+    collapse: () => setIsExpanded(false),
+    dismiss: () => setIsDismissed(true),
+  };
+}
+
+/** The button in the filter row. It sits in the page flow, so it never covers a card (UX-18). */
+export function SuggestionsButton({ state }) {
+  const { suggestions, isLoading, available, isExpanded, toggle } = state;
+  if (!available) return null;
+  return (
+    <button
+      onClick={toggle}
+      aria-expanded={isExpanded}
+      aria-controls="ai-suggestions-panel"
+      className={`flex items-center gap-2 px-3 py-1.5 text-sm rounded-lg border transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:focus-visible:ring-orange-500 ${
+        isExpanded
+          ? 'bg-indigo-100 dark:bg-orange-500/20 border-indigo-200 dark:border-orange-500/40 text-indigo-700 dark:text-orange-500 font-medium'
+          : 'bg-white dark:bg-neutral-900 border-slate-200 dark:border-neutral-800 text-slate-600 dark:text-neutral-300 hover:border-slate-300 dark:hover:border-neutral-600'
+      }`}
+    >
+      <Sparkles size={16} className={isLoading ? 'motion-safe:animate-pulse' : ''} />
+      <span className="hidden sm:inline">{isLoading ? 'Thinking…' : 'AI Suggestions'}</span>
+      {!isLoading && suggestions.length > 0 && (
+        <span className="flex items-center justify-center min-w-5 h-5 px-1 rounded-full bg-slate-200 dark:bg-neutral-700 text-slate-700 dark:text-neutral-200 text-xs font-bold">
+          {suggestions.length}
+        </span>
+      )}
+      {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+    </button>
+  );
+}
+
+/**
+ * The suggestions themselves, as a block above the board. Opening it pushes the board down instead of
+ * floating over the columns and the sidebar footer.
+ */
+export default function SuggestionsPanel({ state, tasks, onEditTask }) {
+  const { suggestions, isLoading, isExpanded, collapse, dismiss } = state;
+  const scrollRef = useRef(null);
+
   const handleViewTask = (suggestion) => {
     if (!suggestion.taskIds?.length) return;
-
-    const taskId = suggestion.taskIds[0];
-    const task = tasks.find(t => t.id === taskId);
-    if (task) {
-      onEditTask(task);
-    }
+    const task = tasks.find(t => t.id === suggestion.taskIds[0]);
+    if (task) onEditTask(task);
   };
 
-  const handleDismiss = (e) => {
-    e.stopPropagation();
-    setIsDismissed(true);
-  };
+  if (!isExpanded) return null;
 
-  // Don't render if dismissed, no suggestions, or still loading with nothing
-  if (isDismissed) return null;
-  if (!isLoading && suggestions.length === 0) return null;
-
-  // Collapsed pill
-  if (!isExpanded) {
-    return (
-      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30">
-        <button
-          onClick={() => setIsExpanded(true)}
-          className="group flex items-center gap-2 px-4 py-2.5 rounded-full
-            bg-gradient-to-r from-indigo-500 to-purple-500 dark:from-orange-500 dark:to-amber-500
-            text-white shadow-lg shadow-indigo-500/25 dark:shadow-orange-500/25
-            hover:shadow-xl hover:shadow-indigo-500/30 dark:hover:shadow-orange-500/30
-            hover:scale-105 active:scale-100 transition-all duration-200"
-        >
-          <Sparkles size={16} className={isLoading ? 'motion-safe:animate-pulse' : ''} />
-          <span className="text-sm font-medium">
-            {isLoading ? 'Thinking...' : 'AI Suggestions'}
-          </span>
-          {!isLoading && suggestions.length > 0 && (
-            <span className="flex items-center justify-center w-5 h-5 rounded-full bg-white/25 text-xs font-bold">
-              {suggestions.length}
-            </span>
-          )}
-          <ChevronUp size={14} className="opacity-60 group-hover:opacity-100 transition-opacity" />
-        </button>
-      </div>
-    );
-  }
-
-  // Expanded bar
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-30 pb-3 px-3 md:px-6">
-      <div className="max-w-5xl mx-auto bg-white dark:bg-neutral-900 rounded-xl border border-slate-200 dark:border-neutral-800 shadow-xl shadow-black/10 dark:shadow-black/40">
+    <div id="ai-suggestions-panel" className="shrink-0 mb-4">
+      <div className="bg-white dark:bg-neutral-900 rounded-xl border border-slate-200 dark:border-neutral-800 shadow-sm">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-100 dark:border-neutral-800">
+        <div className="flex items-center justify-between px-4 py-2 border-b border-slate-100 dark:border-neutral-800">
           <div className="flex items-center gap-2">
-            <div className="p-1 rounded-md bg-gradient-to-r from-indigo-500 to-purple-500 dark:from-orange-500 dark:to-amber-500">
-              <Sparkles size={14} className="text-white" />
-            </div>
-            <span className="text-sm font-semibold text-slate-700 dark:text-neutral-200">
+            <Sparkles size={14} className="text-slate-500 dark:text-neutral-400" />
+            <h2 className="text-sm font-semibold text-slate-700 dark:text-neutral-200">
               AI Suggestions
-            </span>
-            <span className="text-xs text-slate-400 dark:text-neutral-500">
-              Powered by AI
-            </span>
+            </h2>
           </div>
           <div className="flex items-center gap-1">
             <button
-              onClick={handleDismiss}
-              className="p-1.5 text-slate-400 dark:text-neutral-500 hover:text-slate-600 dark:hover:text-neutral-300 hover:bg-slate-100 dark:hover:bg-neutral-800 rounded-lg transition-colors"
-              title="Dismiss"
+              onClick={dismiss}
+              className="px-2 py-1 text-xs text-slate-500 dark:text-neutral-400 hover:text-slate-700 dark:hover:text-neutral-200 hover:bg-slate-100 dark:hover:bg-neutral-800 rounded-lg transition-colors"
+              title="Hide suggestions until the page is reloaded"
             >
-              <X size={16} />
+              Dismiss
             </button>
             <button
-              onClick={() => setIsExpanded(false)}
-              className="p-1.5 text-slate-400 dark:text-neutral-500 hover:text-slate-600 dark:hover:text-neutral-300 hover:bg-slate-100 dark:hover:bg-neutral-800 rounded-lg transition-colors"
+              onClick={collapse}
+              className="p-1.5 text-slate-500 dark:text-neutral-400 hover:text-slate-700 dark:hover:text-neutral-200 hover:bg-slate-100 dark:hover:bg-neutral-800 rounded-lg transition-colors"
               title="Collapse"
+              aria-label="Collapse suggestions"
             >
-              <ChevronDown size={16} />
+              <ChevronUp size={16} />
             </button>
           </div>
         </div>
@@ -151,7 +155,7 @@ export default function SmartSuggestionsBar({ tasks, meetings, loading, onEditTa
               {[1, 2, 3].map(i => (
                 <div
                   key={i}
-                  className="flex-shrink-0 w-64 md:w-72 rounded-lg border border-slate-100 dark:border-neutral-800 p-3 border-l-4 border-l-slate-200 dark:border-l-neutral-700 snap-start animate-pulse"
+                  className="flex-shrink-0 w-64 md:w-72 rounded-lg border border-slate-100 dark:border-neutral-800 p-3 border-l-4 border-l-slate-200 dark:border-l-neutral-700 snap-start motion-safe:animate-pulse"
                 >
                   <div className="flex items-center gap-2 mb-2">
                     <div className="w-4 h-4 rounded bg-slate-200 dark:bg-neutral-700" />
