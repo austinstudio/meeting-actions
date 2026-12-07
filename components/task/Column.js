@@ -5,7 +5,7 @@ import TaskCard from './TaskCard';
 
 function SkeletonCard() {
   return (
-    <div className="bg-white dark:bg-neutral-900 rounded-lg border border-slate-200 dark:border-neutral-800 p-3 animate-pulse">
+    <div className="bg-white dark:bg-neutral-900 rounded-lg border border-slate-200 dark:border-neutral-800 p-3 motion-safe:animate-pulse">
       <div className="flex items-center gap-1.5 mb-2">
         <div className="w-3 h-3 rounded bg-indigo-200 dark:bg-indigo-900" />
         <div className="h-3 bg-indigo-100 dark:bg-indigo-900/50 rounded w-24" />

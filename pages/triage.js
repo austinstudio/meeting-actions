@@ -238,7 +238,7 @@ export default function TriagePage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          task: `Follow up: ${email.subject || '(no subject)'}`,
+          task: `Follow-up: ${email.subject || '(no subject)'}`,
           type: 'follow-up',
           person: email.sender_name || email.sender_email || null,
           context: `From email: ${email.sender_name || email.sender_email || ''} · ${email.sent_at || ''}`,

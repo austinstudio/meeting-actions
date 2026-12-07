@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { User, Clock, CheckCircle2, ArrowRight, Trash2, Pencil, Pin, X, RotateCcw, RefreshCw, Github, AlertTriangle, Package } from 'lucide-react';
 import { priorityColors, TAG_COLORS, isCurrentUser } from '../constants';
+import { parseDueDate, daysLate, lateLabel } from '../../lib/board-helpers.mjs';
 
 export function GithubResolutionBadge({ task }) {
   if (!task.githubIssueNumber) return null;
@@ -86,7 +87,9 @@ export function DueDateBadge({ dueDate, status, onChangeDueDate }) {
   const [showDatePicker, setShowDatePicker] = useState(false);
   const pickerRef = useRef(null);
 
-  const date = new Date(dueDate);
+  // Local calendar date (lib/board-helpers.mjs): `new Date('YYYY-MM-DD')` is UTC midnight, which made a
+  // task due today read as overdue in US zones, and a task with no date read as due in 1970.
+  const date = parseDueDate(dueDate);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const tomorrow = new Date(today);
@@ -94,14 +97,12 @@ export function DueDateBadge({ dueDate, status, onChangeDueDate }) {
   const nextWeek = new Date(today);
   nextWeek.setDate(nextWeek.getDate() + 7);
 
-  const dateOnly = new Date(date);
-  dateOnly.setHours(0, 0, 0, 0);
-
   const isCompleted = status === 'done';
-  const isOverdue = dateOnly < today && !isCompleted;
-  const isToday = dateOnly.getTime() === today.getTime();
-  const isTomorrow = dateOnly.getTime() === tomorrow.getTime();
-  const isThisWeek = dateOnly > today && dateOnly <= nextWeek;
+  const late = date && !isCompleted ? daysLate(dueDate) : 0;
+  const isOverdue = late > 0;
+  const isToday = !!date && date.getTime() === today.getTime();
+  const isTomorrow = !!date && date.getTime() === tomorrow.getTime();
+  const isThisWeek = !!date && date > today && date <= nextWeek;
 
   // Click outside to close date picker
   useEffect(() => {
@@ -115,14 +116,19 @@ export function DueDateBadge({ dueDate, status, onChangeDueDate }) {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [showDatePicker]);
 
-  let label = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  let classes = 'text-slate-400 dark:text-neutral-500';
+  const dateText = date ? date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : null;
+  let label = dateText || 'No date';
+  let classes = 'text-slate-500 dark:text-neutral-400';
 
-  if (isCompleted) {
-    classes = 'text-slate-400 dark:text-neutral-500';
+  if (!date) {
+    classes = 'text-slate-500 dark:text-neutral-400';
+  } else if (isCompleted) {
+    classes = 'text-slate-500 dark:text-neutral-400';
   } else if (isOverdue) {
-    label = 'Overdue';
-    classes = 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-400 px-2 py-0.5 rounded-full animate-pulse';
+    // Static, and says how late: with most of the board overdue, a pulsing "Overdue" on every card
+    // signalled nothing (UX-01).
+    label = lateLabel(late);
+    classes = 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400 px-2 py-0.5 rounded-full font-medium';
   } else if (isToday) {
     label = 'Due Today';
     classes = 'bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400 px-2 py-0.5 rounded-full';
@@ -133,7 +139,10 @@ export function DueDateBadge({ dueDate, status, onChangeDueDate }) {
     classes = 'text-blue-600 dark:text-blue-400';
   }
 
-  const canEdit = isOverdue && onChangeDueDate;
+  const canEdit = (isOverdue || (!date && !isCompleted)) && !!onChangeDueDate;
+  const hint = isOverdue
+    ? `Was due ${dateText}${canEdit ? '. Click to reschedule' : ''}`
+    : !date && canEdit ? 'Click to set a due date' : undefined;
 
   const handleClick = (e) => {
     if (!canEdit) return;
@@ -154,8 +163,8 @@ export function DueDateBadge({ dueDate, status, onChangeDueDate }) {
     <div className="relative" ref={pickerRef}>
       <div
         onClick={handleClick}
-        className={`flex items-center gap-1 text-xs ${classes} ${canEdit ? 'cursor-pointer hover:opacity-80' : ''}`}
-        title={canEdit ? 'Click to reschedule' : undefined}
+        className={`flex items-center gap-1 text-xs whitespace-nowrap ${classes} ${canEdit ? 'cursor-pointer hover:opacity-80' : ''}`}
+        title={hint}
       >
         <Clock size={12} />
         {label}
@@ -167,8 +176,9 @@ export function DueDateBadge({ dueDate, status, onChangeDueDate }) {
         >
           <input
             type="date"
-            defaultValue={dueDate}
+            defaultValue={dueDate || ''}
             onChange={handleDateChange}
+            onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setShowDatePicker(false); } }}
             className="px-2 py-1 text-sm border border-slate-300 dark:border-neutral-600 rounded focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-neutral-900 dark:text-white"
             autoFocus
           />
@@ -177,6 +187,9 @@ export function DueDateBadge({ dueDate, status, onChangeDueDate }) {
     </div>
   );
 }
+
+// Card action icons: a 24px target with a visible focus ring; never invisible while focused.
+const ACTION_BUTTON = 'p-1 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:focus-visible:ring-orange-500';
 
 export default function TaskCard({ task, meeting, onDelete, onEdit, isTrashView, onRestore, onPermanentDelete, onPin, viewDensity = 'normal', currentUser, onUpdateDueDate }) {
   const [isDragging, setIsDragging] = useState(false);
@@ -238,7 +251,8 @@ export default function TaskCard({ task, meeting, onDelete, onEdit, isTrashView,
         </div>
       )}
 
-      <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 opacity-0 group-hover/card:opacity-100 transition-opacity bg-white dark:bg-neutral-800 border border-slate-200 dark:border-neutral-700 rounded-md px-1 py-0.5 shadow-sm">
+      {/* Shown on hover and whenever the card or one of its buttons has keyboard focus (UX-05). */}
+      <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 opacity-0 group-hover/card:opacity-100 group-focus-within/card:opacity-100 group-focus/card:opacity-100 transition-opacity bg-white dark:bg-neutral-800 border border-slate-200 dark:border-neutral-700 rounded-md px-1 py-0.5 shadow-sm">
         {isTrashView ? (
           <>
             <button
@@ -246,18 +260,21 @@ export default function TaskCard({ task, meeting, onDelete, onEdit, isTrashView,
                 e.stopPropagation();
                 onRestore(task.id);
               }}
-              className="p-1 text-slate-300 dark:text-neutral-600 hover:text-emerald-500"
+              className={`${ACTION_BUTTON} text-slate-500 dark:text-neutral-400 hover:text-emerald-600`}
               title="Restore task"
+              aria-label="Restore task"
             >
               <RotateCcw size={14} />
             </button>
+            <span aria-hidden="true" className="w-px h-4 bg-slate-200 dark:bg-neutral-700 ml-1" />
             <button
               onClick={(e) => {
                 e.stopPropagation();
                 onPermanentDelete(task.id);
               }}
-              className="p-1 text-slate-300 dark:text-neutral-600 hover:text-rose-500"
+              className={`${ACTION_BUTTON} ml-1 text-rose-500 dark:text-rose-400 hover:text-rose-700`}
               title="Delete permanently"
+              aria-label="Delete permanently"
             >
               <Trash2 size={14} />
             </button>
@@ -269,8 +286,10 @@ export default function TaskCard({ task, meeting, onDelete, onEdit, isTrashView,
                 e.stopPropagation();
                 onPin(task.id, !task.pinned);
               }}
-              className={`p-1 ${task.pinned ? 'text-orange-500' : 'text-slate-300 dark:text-neutral-600 hover:text-orange-500'}`}
+              className={`${ACTION_BUTTON} ${task.pinned ? 'text-orange-500' : 'text-slate-500 dark:text-neutral-400 hover:text-orange-500'}`}
               title={task.pinned ? 'Unpin task' : 'Pin task'}
+              aria-label={task.pinned ? 'Unpin task' : 'Pin task'}
+              aria-pressed={!!task.pinned}
             >
               <Pin size={14} className={task.pinned ? 'transform rotate-45' : ''} />
             </button>
@@ -279,18 +298,21 @@ export default function TaskCard({ task, meeting, onDelete, onEdit, isTrashView,
                 e.stopPropagation();
                 onEdit(task);
               }}
-              className="p-1 text-slate-300 dark:text-neutral-600 hover:text-indigo-500"
+              className={`${ACTION_BUTTON} text-slate-500 dark:text-neutral-400 hover:text-indigo-600 dark:hover:text-orange-500`}
               title="Edit task"
+              aria-label="Edit task"
             >
               <Pencil size={14} />
             </button>
+            <span aria-hidden="true" className="w-px h-4 bg-slate-200 dark:bg-neutral-700 ml-1" />
             <button
               onClick={(e) => {
                 e.stopPropagation();
                 onDelete(task.id);
               }}
-              className="p-1 text-slate-300 dark:text-neutral-600 hover:text-rose-500"
-              title="Delete task"
+              className={`${ACTION_BUTTON} ml-1 text-rose-500 dark:text-rose-400 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-500/10`}
+              title="Move to trash (you can undo)"
+              aria-label="Delete task"
             >
               <Trash2 size={14} />
             </button>
@@ -300,7 +322,7 @@ export default function TaskCard({ task, meeting, onDelete, onEdit, isTrashView,
 
       {meeting && (
         <div className="mb-2 -mt-1">
-          <span className="text-xs text-indigo-600 dark:text-orange-500 font-medium truncate block" title={meeting.title}>
+          <span className="text-xs text-indigo-600 dark:text-orange-500 font-medium truncate block group-hover/card:pr-24 group-focus-within/card:pr-24 group-focus/card:pr-24" title={meeting.title}>
             {meeting.title}
           </span>
         </div>

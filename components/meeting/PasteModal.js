@@ -8,7 +8,7 @@ function ProcessingOverlay({ onProcessInBackground, canNotify }) {
         <div className="w-20 h-20 rounded-full bg-gradient-to-tr from-indigo-500 via-purple-500 to-pink-500 animate-spin-slow opacity-20 absolute inset-0" />
         <div className="w-20 h-20 rounded-full bg-gradient-to-bl from-indigo-500 via-purple-500 to-pink-500 animate-spin-slow-reverse opacity-20 absolute inset-0" />
         <div className="w-20 h-20 rounded-full bg-white dark:bg-neutral-900 flex items-center justify-center relative">
-          <Sparkles className="w-10 h-10 text-indigo-600 dark:text-orange-500 animate-pulse" />
+          <Sparkles className="w-10 h-10 text-indigo-600 dark:text-orange-500 motion-safe:animate-pulse" />
         </div>
       </div>
 

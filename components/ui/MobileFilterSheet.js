@@ -1,8 +1,8 @@
 import React from 'react';
 import { X } from 'lucide-react';
-import { PREDEFINED_TAGS, TAG_COLORS } from '../constants';
+import { TAG_COLORS } from '../constants';
 
-export default function MobileFilterSheet({ isOpen, onClose, view, setView, dueDateFilter, setDueDateFilter, tagFilter, setTagFilter, stats }) {
+export default function MobileFilterSheet({ isOpen, onClose, view, setView, dueDateFilter, setDueDateFilter, tagFilter, setTagFilter, stats, tags = [] }) {
   if (!isOpen) return null;
 
   return (
@@ -73,7 +73,10 @@ export default function MobileFilterSheet({ isOpen, onClose, view, setView, dueD
           <div>
             <label className="block text-xs font-medium text-slate-500 dark:text-neutral-400 mb-2 uppercase tracking-wide">Tags</label>
             <div className="flex flex-wrap gap-2">
-              {PREDEFINED_TAGS.map(tag => {
+              {tags.length === 0 && (
+                <span className="text-sm text-slate-500 dark:text-neutral-400">No tags on these tasks yet</span>
+              )}
+              {tags.map(({ id: tag, count }) => {
                 const isSelected = tagFilter.includes(tag);
                 const colors = TAG_COLORS[tag] || TAG_COLORS.default;
                 return (
@@ -93,6 +96,7 @@ export default function MobileFilterSheet({ isOpen, onClose, view, setView, dueD
                     }`}
                   >
                     #{tag}
+                    <span className="ml-1 text-xs opacity-70">{count}</span>
                   </button>
                 );
               })}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Bot, Send, ChevronRight, Clock } from 'lucide-react';
+import useDismissable from '../../hooks/useDismissable';
 
 // Compact task card for AI responses (local to this module)
 function AITaskCard({ task, meeting, onEdit }) {
@@ -67,6 +68,8 @@ function AITaskCard({ task, meeting, onEdit }) {
 }
 
 export default function AskAIModal({ isOpen, onClose, onEditTask, tasks: liveTasks, meetings: liveMeetings }) {
+  // Escape closes the dialog and focus returns to the Ask AI button (UX-07).
+  useDismissable(isOpen, onClose);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -234,16 +237,16 @@ export default function AskAIModal({ isOpen, onClose, onEditTask, tasks: liveTas
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-end md:items-center justify-center z-50 md:p-4">
-      <div className="bg-white dark:bg-neutral-900 rounded-t-xl md:rounded-xl shadow-xl w-full md:max-w-2xl h-[85vh] md:h-[70vh] flex flex-col border border-transparent dark:border-neutral-700">
+    <div className="fixed inset-0 bg-black/50 flex items-end md:items-center justify-center z-50 md:p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div role="dialog" aria-modal="true" aria-labelledby="ask-ai-title" className="bg-white dark:bg-neutral-900 rounded-t-xl md:rounded-xl shadow-xl w-full md:max-w-2xl h-[85vh] md:h-[70vh] flex flex-col border border-transparent dark:border-neutral-700">
         <div className="flex items-center gap-3 p-4 border-b border-slate-200 dark:border-neutral-800">
           <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 dark:from-orange-500 dark:via-amber-500 dark:to-yellow-500 flex items-center justify-center">
             <Bot size={20} className="text-white" />
           </div>
           <div className="flex-1">
-            <h3 className="font-semibold text-lg text-slate-800 dark:text-white">
+            <h2 id="ask-ai-title" className="font-semibold text-lg text-slate-800 dark:text-white">
               AI Assistant
-            </h3>
+            </h2>
             <p className="text-xs text-slate-500 dark:text-neutral-400">
               Ask questions about your tasks and meetings
             </p>
@@ -272,9 +275,9 @@ export default function AskAIModal({ isOpen, onClose, onEditTask, tasks: liveTas
               <div className="w-16 h-16 rounded-2xl bg-slate-100 dark:bg-neutral-800 flex items-center justify-center mb-4">
                 <Bot size={32} className="text-slate-400 dark:text-neutral-500" />
               </div>
-              <h4 className="text-slate-700 dark:text-neutral-200 font-medium mb-2">
+              <h3 className="text-slate-700 dark:text-neutral-200 font-medium mb-2">
                 How can I help you?
-              </h4>
+              </h3>
               <p className="text-sm text-slate-500 dark:text-neutral-400 mb-6 max-w-sm">
                 I can answer questions about your tasks, help you find things, and suggest what to prioritize.
               </p>

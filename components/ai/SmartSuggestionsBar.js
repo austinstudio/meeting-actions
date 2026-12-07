@@ -90,7 +90,7 @@ export default function SmartSuggestionsBar({ tasks, meetings, loading, onEditTa
             hover:shadow-xl hover:shadow-indigo-500/30 dark:hover:shadow-orange-500/30
             hover:scale-105 active:scale-100 transition-all duration-200"
         >
-          <Sparkles size={16} className="animate-pulse" />
+          <Sparkles size={16} className={isLoading ? 'motion-safe:animate-pulse' : ''} />
           <span className="text-sm font-medium">
             {isLoading ? 'Thinking...' : 'AI Suggestions'}
           </span>
@@ -116,7 +116,7 @@ export default function SmartSuggestionsBar({ tasks, meetings, loading, onEditTa
               <Sparkles size={14} className="text-white" />
             </div>
             <span className="text-sm font-semibold text-slate-700 dark:text-neutral-200">
-              Smart Suggestions
+              AI Suggestions
             </span>
             <span className="text-xs text-slate-400 dark:text-neutral-500">
               Powered by AI
@@ -178,9 +178,9 @@ export default function SmartSuggestionsBar({ tasks, meetings, loading, onEditTa
                       {config.label}
                     </span>
                   </div>
-                  <h4 className="text-sm font-medium text-slate-800 dark:text-neutral-100 mb-1 line-clamp-1">
+                  <h3 className="text-sm font-medium text-slate-800 dark:text-neutral-100 mb-1 line-clamp-1">
                     {suggestion.title}
-                  </h4>
+                  </h3>
                   <p className="text-xs text-slate-500 dark:text-neutral-400 mb-2.5 line-clamp-2">
                     {suggestion.description}
                   </p>

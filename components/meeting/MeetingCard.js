@@ -14,7 +14,7 @@ export default function MeetingCard({ meeting, taskCount, isSelected, onClick, o
             : 'bg-white dark:bg-neutral-900 border-slate-200 dark:border-neutral-800 hover:border-slate-300 dark:hover:border-neutral-600'
       }`}
     >
-      <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 opacity-0 group-hover/meeting:opacity-100 transition-opacity bg-white dark:bg-neutral-800 border border-slate-200 dark:border-neutral-700 rounded-md px-1 py-0.5 shadow-sm z-10">
+      <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 opacity-0 group-hover/meeting:opacity-100 group-focus-within/meeting:opacity-100 transition-opacity bg-white dark:bg-neutral-800 border border-slate-200 dark:border-neutral-700 rounded-md px-1 py-0.5 shadow-sm z-10">
         {(meeting.transcript || meeting.hasTranscript) && (
           <button
             onClick={(e) => {
@@ -50,9 +50,9 @@ export default function MeetingCard({ meeting, taskCount, isSelected, onClick, o
       </div>
 
       <button onClick={onClick} className="w-full text-left">
-        <h4 className={`font-medium text-sm leading-snug ${isEmpty ? 'text-slate-500 dark:text-neutral-400' : 'text-slate-800 dark:text-white'}`}>
+        <h3 className={`font-medium text-sm leading-snug ${isEmpty ? 'text-slate-500 dark:text-neutral-400' : 'text-slate-800 dark:text-white'}`}>
           {meeting.title}
-        </h4>
+        </h3>
         <div className="flex items-center gap-3 mt-2 text-xs text-slate-500 dark:text-neutral-400">
           <span className="flex items-center gap-1">
             <Calendar size={12} />

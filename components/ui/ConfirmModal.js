@@ -1,12 +1,14 @@
 import React from 'react';
 import { AlertTriangle } from 'lucide-react';
+import useDismissable from '../../hooks/useDismissable';
 
 export default function ConfirmModal({ isOpen, title, message, onConfirm, onCancel, confirmLabel = "Delete", danger = true, subMessage }) {
+  useDismissable(!!isOpen, onCancel);
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-end md:items-center justify-center z-50 md:p-4">
-      <div className="bg-white dark:bg-neutral-800 rounded-t-xl md:rounded-xl shadow-2xl w-full md:max-w-md overflow-hidden border border-transparent dark:border-neutral-600">
+      <div role="alertdialog" aria-modal="true" aria-labelledby="confirm-modal-title" className="bg-white dark:bg-neutral-800 rounded-t-xl md:rounded-xl shadow-2xl w-full md:max-w-md overflow-hidden border border-transparent dark:border-neutral-600">
         <div className="p-6">
           <div className="flex items-start gap-4">
             {danger && (
@@ -15,7 +17,7 @@ export default function ConfirmModal({ isOpen, title, message, onConfirm, onCanc
               </div>
             )}
             <div className="flex-1">
-              <h2 className="text-lg font-semibold text-slate-800 dark:text-white">{title}</h2>
+              <h2 id="confirm-modal-title" className="text-lg font-semibold text-slate-800 dark:text-white">{title}</h2>
               <p className="text-slate-600 dark:text-neutral-300 mt-1">{message}</p>
               {subMessage && (
                 <p className="text-sm text-slate-500 dark:text-neutral-400 mt-2 bg-slate-50 dark:bg-neutral-950 rounded-lg px-3 py-2">
@@ -34,6 +36,7 @@ export default function ConfirmModal({ isOpen, title, message, onConfirm, onCanc
           </button>
           <button
             onClick={onConfirm}
+            autoFocus
             className={`px-4 py-2 rounded-lg font-medium transition-colors ${
               danger
                 ? 'bg-rose-600 hover:bg-rose-700 text-white'

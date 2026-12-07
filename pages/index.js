@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
+import Head from 'next/head';
 import { signOut, useSession } from 'next-auth/react';
 import { LogOut } from 'lucide-react';
 import { Calendar, Clock, CheckCircle2, RefreshCw, Plus, FileText, X, Users, Trash2, Archive, Pencil, Search, Sparkles, Bell, History, Sun, Moon, Monitor, Tag, Rows3, Rows4, LayoutList, PanelLeftClose, PanelLeft, Menu, SlidersHorizontal, ArrowUpDown, Gift, Bot, Github, Unlink, Mail } from 'lucide-react';
 import { APP_VERSION, FEATURES, getNewFeatures, getAllFeatures } from '../lib/features';
 
-import { DEFAULT_COLUMNS, COLUMN_COLORS, priorityColors, PREDEFINED_TAGS, isCurrentUser } from '../components/constants';
+import { DEFAULT_COLUMNS, COLUMN_COLORS, priorityColors, isCurrentUser } from '../components/constants';
+import { parseDueDate, isOverdue, tagOptions } from '../lib/board-helpers.mjs';
 import Column from '../components/task/Column';
 import MeetingCard from '../components/meeting/MeetingCard';
 import EditMeetingModal from '../components/meeting/EditMeetingModal';
@@ -22,6 +24,8 @@ import AddColumnModal from '../components/ui/AddColumnModal';
 import FilterDropdown from '../components/ui/FilterDropdown';
 import MobileFilterSheet from '../components/ui/MobileFilterSheet';
 import SearchInput from '../components/ui/SearchInput';
+import UndoToast from '../components/ui/UndoToast';
+import SyncStatus from '../components/ui/SyncStatus';
 import useIsMobile from '../hooks/useIsMobile';
 import MobileTriage from '../components/mobile/MobileTriage';
 import MobileBoard from '../components/mobile/MobileBoard';
@@ -76,6 +80,10 @@ export default function MeetingKanban() {
   const [showColumnModal, setShowColumnModal] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [confirmModal, setConfirmModal] = useState({ isOpen: false });
+  // Undo strip for the last task moved to the trash: { taskId, message }.
+  const [undoToast, setUndoToast] = useState(null);
+  const undoTimer = useRef(null);
+  const pendingDeletes = useRef({});
   const [editingTask, setEditingTask] = useState(null);
   const [editingMeeting, setEditingMeeting] = useState(null);
   const [viewingTranscript, setViewingTranscript] = useState(null);
@@ -270,6 +278,7 @@ export default function MeetingKanban() {
         fetch('/api/webhook'),
         fetch('/api/columns')
       ]);
+      if (!dataRes.ok || !columnsRes.ok) throw new Error(`Sync failed (${dataRes.ok ? columnsRes.status : dataRes.status})`);
       const data = await dataRes.json();
       const columnsData = await columnsRes.json();
 
@@ -578,37 +587,56 @@ export default function MeetingKanban() {
     }
   };
 
+  const UNDO_WINDOW_MS = 8000;
+  useEffect(() => () => clearTimeout(undoTimer.current), []);
+
+  const dismissUndoToast = () => {
+    clearTimeout(undoTimer.current);
+    setUndoToast(null);
+  };
+
+  // Moves the task to the trash straight away and offers Undo for a few seconds (UX-05). The trash is a
+  // soft delete, so a confirmation dialog on every delete only slowed the common case down.
   const handleDeleteTask = (taskId) => {
     const task = tasks.find(t => t.id === taskId);
     if (!task) return;
 
-    setConfirmModal({
-      isOpen: true,
-      title: 'Delete Task',
-      message: `Are you sure you want to delete this task?`,
-      subMessage: task.task?.slice(0, 100) + (task.task?.length > 100 ? '...' : ''),
-      confirmLabel: 'Move to Trash',
-      onConfirm: async () => {
-        // Optimistic update - mark as deleted
-        setTasks(prev => prev.map(t =>
-          t.id === taskId ? { ...t, deleted: true, deletedAt: new Date().toISOString() } : t
-        ));
+    setTasks(prev => prev.map(t =>
+      t.id === taskId ? { ...t, deleted: true, deletedAt: new Date().toISOString() } : t
+    ));
 
-        setConfirmModal({ isOpen: false });
+    const title = task.task || 'Task';
+    clearTimeout(undoTimer.current);
+    setUndoToast({ taskId, message: `Moved to trash: ${title.slice(0, 60)}${title.length > 60 ? '…' : ''}` });
+    undoTimer.current = setTimeout(() => setUndoToast(null), UNDO_WINDOW_MS);
 
-        try {
-          await fetch(`/api/tasks/${taskId}`, {
-            method: 'DELETE',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ permanent: false })
-          });
-        } catch (err) {
-          console.error('Failed to delete task:', err);
-          fetchData();
-        }
-      },
-      onCancel: () => setConfirmModal({ isOpen: false })
-    });
+    pendingDeletes.current[taskId] = (async () => {
+      try {
+        const res = await fetch(`/api/tasks/${taskId}`, {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ permanent: false })
+        });
+        if (!res.ok) throw new Error(`Delete failed (${res.status})`);
+      } catch (err) {
+        console.error('Failed to delete task:', err);
+        await fetchData();   // the server still has the task: put it back on the board
+        clearTimeout(undoTimer.current);
+        setUndoToast({ message: 'Could not move that task to the trash. It is back on the board.' });
+        undoTimer.current = setTimeout(() => setUndoToast(null), UNDO_WINDOW_MS);
+      } finally {
+        delete pendingDeletes.current[taskId];
+      }
+    })();
+  };
+
+  const handleUndoDelete = async () => {
+    const taskId = undoToast?.taskId;
+    if (!taskId) return;
+    dismissUndoToast();
+    // Let the delete reach the server first, so the restore cannot be overtaken by it.
+    await pendingDeletes.current[taskId];
+    handleRestoreTask(taskId);
   };
 
   const handleRestoreTask = async (taskId) => {
@@ -963,8 +991,8 @@ export default function MeetingKanban() {
 
     // Due date filter
     if (dueDateFilter) {
-      const dueDate = new Date(t.dueDate);
-      dueDate.setHours(0, 0, 0, 0);
+      const dueDate = parseDueDate(t.dueDate);
+      if (!dueDate) return false;
       const today = new Date();
       today.setHours(0, 0, 0, 0);
       const tomorrow = new Date(today);
@@ -1013,6 +1041,19 @@ export default function MeetingKanban() {
 
   const unfiledTasks = tasks.filter(t => t.status === 'uncategorized' && !t.deleted && !t.archived);
 
+  // Tag filter options come from the tags the tasks actually carry (UX-11), not a fixed list.
+  const availableTags = tagOptions(
+    tasks.filter(t => (showTrash ? t.deleted : !t.deleted && (showArchived ? t.archived : !t.archived))),
+    tagFilter
+  );
+
+  // What a screen reader hears when the board changes (UX-07).
+  const liveStatus = loading
+    ? 'Syncing'
+    : error
+      ? error
+      : `Showing ${filteredTasks.length} ${filteredTasks.length === 1 ? 'task' : 'tasks'}`;
+
   // Auto-switch to board when no unfiled tasks on mobile
   useEffect(() => {
     if (isMobile && mobileView === 'triage' && unfiledTasks.length === 0) {
@@ -1023,7 +1064,7 @@ export default function MeetingKanban() {
   const stats = {
     total: tasks.filter(t => !t.archived && !t.deleted).length,
     mine: tasks.filter(t => isCurrentUser(t.owner, currentUser) && !t.archived && !t.deleted).length,
-    overdue: tasks.filter(t => new Date(t.dueDate) < new Date() && t.status !== 'done' && !t.archived && !t.deleted).length,
+    overdue: tasks.filter(t => isOverdue(t) && !t.archived && !t.deleted).length,
     archived: tasks.filter(t => t.archived && !t.deleted).length,
     trash: tasks.filter(t => t.deleted).length,
   };
@@ -1048,6 +1089,10 @@ export default function MeetingKanban() {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-black transition-colors">
+      <Head>
+        <title>{stats.overdue > 0 ? `Meeting Actions · ${stats.overdue} overdue` : 'Meeting Actions'}</title>
+      </Head>
+      <div className="sr-only" role="status" aria-live="polite">{liveStatus}</div>
       {/* Header */}
       <header className="bg-white dark:bg-neutral-950 border-b border-slate-200 dark:border-neutral-800 px-4 md:px-6 py-3 md:py-4">
         <div className="flex items-center justify-between">
@@ -1065,22 +1110,8 @@ export default function MeetingKanban() {
             </div>
           </div>
           <div className="flex items-center gap-3 md:gap-6">
-            {/* Refresh with last synced */}
-            <div className="flex items-center gap-2">
-              <button
-                onClick={fetchData}
-                className="p-2 text-slate-500 dark:text-neutral-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-neutral-800 rounded-lg transition-colors"
-                title={lastSynced ? `Last synced: ${lastSynced.toLocaleTimeString()}` : 'Refresh'}
-              >
-                <RefreshCw size={20} className={loading ? 'animate-spin' : ''} />
-              </button>
-              {lastSynced && (
-                <div className="text-xs text-slate-400 dark:text-neutral-500 hidden lg:block">
-                  <div className="text-[10px] uppercase tracking-wide">Last Updated</div>
-                  <div>{lastSynced.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true })}</div>
-                </div>
-              )}
-            </div>
+            {/* Refresh, with how long ago the board was synced (UX-14) */}
+            <SyncStatus lastSynced={lastSynced} loading={loading} error={error} onRefresh={fetchData} />
 
             {/* Divider - hidden on mobile */}
             <div className="w-px h-10 bg-slate-200 dark:bg-neutral-800 hidden lg:block" />
@@ -1107,10 +1138,17 @@ export default function MeetingKanban() {
 
             {/* User Menu */}
             {session && (
-              <div className="relative group">
+              <div
+                className="relative group"
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && e.currentTarget.contains(document.activeElement)) document.activeElement.blur();
+                }}
+              >
                 <button
-                  className="flex items-center gap-2 p-1.5 text-slate-500 dark:text-neutral-400 hover:bg-slate-100 dark:hover:bg-neutral-800 rounded-lg transition-colors"
+                  className="flex items-center gap-2 p-1.5 text-slate-500 dark:text-neutral-400 hover:bg-slate-100 dark:hover:bg-neutral-800 rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:focus-visible:ring-orange-500"
                   title={session.user?.email}
+                  aria-label="Account menu"
+                  aria-haspopup="menu"
                 >
                   {session.user?.image ? (
                     <img src={session.user.image} alt="" className="w-7 h-7 rounded-full" />
@@ -1120,7 +1158,7 @@ export default function MeetingKanban() {
                     </div>
                   )}
                 </button>
-                <div className="absolute right-0 top-full mt-1 bg-white dark:bg-neutral-900 border border-slate-200 dark:border-neutral-800 rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 min-w-[240px]">
+                <div className="absolute right-0 top-full mt-1 bg-white dark:bg-neutral-900 border border-slate-200 dark:border-neutral-800 rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-within:opacity-100 group-focus-within:visible transition-all z-50 min-w-[240px]">
                   <div className="px-3 py-2 border-b border-slate-200 dark:border-neutral-800">
                     <div className="text-sm font-medium text-slate-700 dark:text-neutral-200 truncate">{session.user?.name || 'User'}</div>
                     <div className="text-xs text-slate-500 dark:text-neutral-400 truncate">{session.user?.email}</div>
@@ -1140,6 +1178,7 @@ export default function MeetingKanban() {
                           onClick={() => changeTheme(option.id)}
                           className={`flex-1 flex items-center justify-center gap-1 px-2 py-1.5 text-xs rounded ${theme === option.id ? 'bg-indigo-100 dark:bg-orange-500/20 text-indigo-600 dark:text-orange-500' : 'text-slate-500 dark:text-neutral-400 hover:bg-slate-100 dark:hover:bg-neutral-800'}`}
                           title={option.id.charAt(0).toUpperCase() + option.id.slice(1)}
+                          aria-label={option.id.charAt(0).toUpperCase() + option.id.slice(1)}
                         >
                           <option.icon size={14} />
                         </button>
@@ -1161,6 +1200,7 @@ export default function MeetingKanban() {
                           onClick={() => changeViewDensity(option.id)}
                           className={`flex-1 flex items-center justify-center gap-1 px-2 py-1.5 text-xs rounded ${viewDensity === option.id ? 'bg-indigo-100 dark:bg-orange-500/20 text-indigo-600 dark:text-orange-500' : 'text-slate-500 dark:text-neutral-400 hover:bg-slate-100 dark:hover:bg-neutral-800'}`}
                           title={option.id.charAt(0).toUpperCase() + option.id.slice(1)}
+                          aria-label={option.id.charAt(0).toUpperCase() + option.id.slice(1)}
                         >
                           <option.icon size={14} />
                         </button>
@@ -1202,6 +1242,7 @@ export default function MeetingKanban() {
                           }}
                           className="p-1 text-slate-400 dark:text-neutral-500 hover:text-rose-500 dark:hover:text-rose-400 rounded hover:bg-slate-100 dark:hover:bg-neutral-800"
                           title="Disconnect GitHub"
+                          aria-label="Disconnect GitHub"
                         >
                           <Unlink size={14} />
                         </button>
@@ -1596,10 +1637,8 @@ export default function MeetingKanban() {
                   label="Tags"
                   icon={Tag}
                   badge={tagFilter.length > 0 ? tagFilter.length : null}
-                  options={PREDEFINED_TAGS.map(tag => ({
-                    id: tag,
-                    label: `#${tag}`,
-                  }))}
+                  options={availableTags}
+                  emptyLabel="No tags on these tasks yet"
                   value={tagFilter}
                   onChange={setTagFilter}
                   multiple
@@ -1676,6 +1715,7 @@ export default function MeetingKanban() {
           </div>
 
           {/* Kanban Board */}
+          <h2 className="sr-only">Board</h2>
           <div className="flex gap-3 md:gap-4 flex-1 min-h-0 overflow-x-auto snap-x snap-mandatory md:snap-none pb-2 -mx-3 px-3 md:mx-0 md:px-0">
             {columns.sort((a, b) => a.order - b.order).map(column => (
               <div key={column.id} className="relative group snap-start w-[85vw] md:w-auto">
@@ -1707,8 +1747,9 @@ export default function MeetingKanban() {
                 {column.custom && (
                   <button
                     onClick={() => handleDeleteColumn(column.id)}
-                    className="absolute top-2 right-2 p-1 text-slate-400 dark:text-neutral-600 hover:text-rose-500 opacity-0 group-hover:opacity-100 transition-opacity"
+                    className="absolute top-2 right-2 p-1 text-slate-400 dark:text-neutral-600 hover:text-rose-500 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                     title="Delete column"
+                    aria-label={`Delete column ${column.label}`}
                   >
                     <Trash2 size={14} />
                   </button>
@@ -1809,6 +1850,7 @@ export default function MeetingKanban() {
         tagFilter={tagFilter}
         setTagFilter={setTagFilter}
         stats={stats}
+        tags={availableTags}
       />
 
       {/* What's New Modal */}
@@ -1827,6 +1869,8 @@ export default function MeetingKanban() {
         tasks={tasks}
         meetings={meetings}
       />
+
+      <UndoToast toast={undoToast} onUndo={handleUndoDelete} onDismiss={dismissUndoToast} />
 
       {/* Floating AI Suggestions Bar — hidden on mobile to avoid covering triage/board actions */}
       {!isMobile && (
