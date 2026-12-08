@@ -1925,7 +1925,7 @@ export default function MeetingKanban() {
 
           {/* Kanban Board */}
           <h2 className="sr-only">Board</h2>
-          <div className="flex gap-3 md:gap-4 flex-1 min-h-0 overflow-x-auto snap-x snap-mandatory md:snap-none pb-2 -mx-3 px-3 md:mx-0 md:px-0">
+          <div className="flex gap-3 md:gap-4 flex-1 min-h-0 overflow-x-auto snap-x snap-mandatory md:snap-none pt-3 -mt-3 pb-2 -mx-3 px-3 md:mx-0 md:pl-0 md:pr-3">
             {columns.sort((a, b) => a.order - b.order).map(column => (
               <div key={column.id} id={`board-column-${column.id}`} className={`relative group snap-start scroll-ml-3 ${collapsedColumns.includes(column.id) ? 'shrink-0' : 'w-[85vw] md:w-auto'}`}>
                 <Column
@@ -1956,9 +1956,21 @@ export default function MeetingKanban() {
                   onToggleSelect={toggleSelected}
                   collapsed={collapsedColumns.includes(column.id)}
                   activeTaskId={drawerTask?.id}
-                  onDeleteColumn={column.custom ? () => handleDeleteColumn(column.id) : null}
                   onToggleCollapse={() => setColumnCollapsed(column.id, !collapsedColumns.includes(column.id))}
                 />
+                {/* Delete for a custom column: a round badge hanging off the column's top-right corner, so it
+                    reads as an action on the whole column and covers nothing in the header. Shown on hover or
+                    keyboard focus; the board row has top padding so it is not clipped. */}
+                {column.custom && !collapsedColumns.includes(column.id) && (
+                  <button
+                    onClick={() => handleDeleteColumn(column.id)}
+                    className="absolute -top-2.5 -right-2.5 z-10 w-7 h-7 rounded-full flex items-center justify-center bg-white dark:bg-neutral-800 border border-slate-200 dark:border-neutral-600 shadow-md text-rose-600 dark:text-rose-400 hover:bg-rose-600 hover:text-white hover:border-rose-600 dark:hover:bg-rose-600 dark:hover:text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+                    title={`Delete the ${column.label} column`}
+                    aria-label={`Delete column ${column.label}`}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
               </div>
             ))}
           </div>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, ArrowUpDown, User, ChevronsRightLeft, ChevronsLeftRight, Trash2 } from 'lucide-react';
+import { Plus, ArrowUpDown, User, ChevronsRightLeft, ChevronsLeftRight } from 'lucide-react';
 import { COLUMN_COLORS, isCurrentUser } from '../constants';
 import TaskCard from './TaskCard';
 
@@ -29,7 +29,7 @@ function SkeletonCard() {
   );
 }
 
-export default function Column({ column, tasks, meetings, onDrop, onDeleteTask, onEditTask, onAddTask, onColumnDragStart, onColumnDragEnd, onColumnDragOver, onColumnDrop, isDraggingColumn, showSkeletons, isTrashView, onRestoreTask, onPermanentDelete, onPinTask, onUpdateDueDate, viewDensity, onSortColumn, currentUser, showOnlyMyTasks, onToggleMyTasksFilter, selectMode = false, selectedIds, onToggleSelect, collapsed = false, onToggleCollapse, activeTaskId, onDeleteColumn }) {
+export default function Column({ column, tasks, meetings, onDrop, onDeleteTask, onEditTask, onAddTask, onColumnDragStart, onColumnDragEnd, onColumnDragOver, onColumnDrop, isDraggingColumn, showSkeletons, isTrashView, onRestoreTask, onPermanentDelete, onPinTask, onUpdateDueDate, viewDensity, onSortColumn, currentUser, showOnlyMyTasks, onToggleMyTasksFilter, selectMode = false, selectedIds, onToggleSelect, collapsed = false, onToggleCollapse, activeTaskId }) {
   const [isDragOver, setIsDragOver] = useState(false);
   const [isColumnDragOver, setIsColumnDragOver] = useState(false);
   const [dropIndex, setDropIndex] = useState(null);
@@ -166,21 +166,6 @@ export default function Column({ column, tasks, meetings, onDrop, onDeleteTask, 
             <span className={`text-xs ${colors.badge} text-white dark:bg-neutral-700 dark:text-neutral-300 px-2 py-0.5 rounded-full`}>
               {columnTasks.length}
             </span>
-            {/* Custom columns can be deleted. The button sits in the row with the others (it used to float
-                over this corner, on top of whatever was there). Shown on hover or keyboard focus. */}
-            {onDeleteColumn && (
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDeleteColumn();
-                }}
-                className="p-1 text-white/70 hover:text-white hover:bg-rose-600/70 dark:text-neutral-500 dark:hover:text-rose-400 dark:hover:bg-neutral-700/50 rounded transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                title="Delete this column"
-                aria-label={`Delete column ${column.label}`}
-              >
-                <Trash2 size={16} />
-              </button>
-            )}
             {onToggleCollapse && (
               <button
                 onClick={(e) => {
