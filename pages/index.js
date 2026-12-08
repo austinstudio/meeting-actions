@@ -6,7 +6,7 @@ import { Calendar, Clock, CheckCircle2, RefreshCw, Plus, FileText, X, Users, Tra
 import { APP_VERSION, FEATURES, getNewFeatures, getAllFeatures } from '../lib/features';
 
 import { DEFAULT_COLUMNS, COLUMN_COLORS, priorityColors, isCurrentUser } from '../components/constants';
-import { parseDueDate, isOverdue, daysLate, tagOptions } from '../lib/board-helpers.mjs';
+import { parseDueDate, isOverdue, daysLate, tagOptions, groupMeetings, meetingMatches } from '../lib/board-helpers.mjs';
 import Column from '../components/task/Column';
 import MeetingCard from '../components/meeting/MeetingCard';
 import EditMeetingModal from '../components/meeting/EditMeetingModal';
@@ -87,6 +87,23 @@ export default function MeetingKanban() {
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
+  // Columns folded down to a rail (UX-17); remembered in this browser.
+  const [collapsedColumns, setCollapsedColumns] = useState([]);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('collapsedColumns') || '[]');
+      if (Array.isArray(saved)) setCollapsedColumns(saved.filter(id => typeof id === 'string'));
+    } catch { /* a bad saved value just means nothing is collapsed */ }
+  }, []);
+  const setColumnCollapsed = (columnId, collapsed) => {
+    setCollapsedColumns(prev => {
+      const next = collapsed ? [...new Set([...prev, columnId])] : prev.filter(id => id !== columnId);
+      localStorage.setItem('collapsedColumns', JSON.stringify(next));
+      return next;
+    });
+  };
+  // Sidebar meeting search (UX-12).
+  const [meetingQuery, setMeetingQuery] = useState('');
   // Undo strip for the last task moved to the trash: { taskId, message }.
   const [undoToast, setUndoToast] = useState(null);
   const undoTimer = useRef(null);
@@ -1111,10 +1128,12 @@ export default function MeetingKanban() {
 
   const unfiledTasks = tasks.filter(t => t.status === 'uncategorized' && !t.deleted && !t.archived);
 
-  const shownTaskIds = filteredTasks
+  const shownTasks = filteredTasks
     .filter(t => !(t.status === 'uncategorized' && showOnlyMyTasksInUncategorized && !isCurrentUser(t.owner, currentUser)))
-    .filter(t => columns.some(c => c.id === t.status))
-    .map(t => t.id);
+    .filter(t => columns.some(c => c.id === t.status));
+  // Select all leaves out cards folded away in a collapsed column: what you cannot see is not selected.
+  const shownTaskIds = shownTasks.filter(t => !collapsedColumns.includes(t.status)).map(t => t.id);
+  const shownTaskIdsByColumn = shownTasks.reduce((counts, t) => { counts[t.status] = (counts[t.status] || 0) + 1; return counts; }, {});
 
   // Tag filter options come from the tags the tasks actually carry (UX-11), not a fixed list.
   const availableTags = tagOptions(
@@ -1158,10 +1177,14 @@ export default function MeetingKanban() {
 
   // The Inbox stat jumps to its column: there is no status filter, and the column is the inbox.
   const jumpToColumn = (columnId) => {
-    const el = typeof document !== 'undefined' ? document.getElementById(`board-column-${columnId}`) : null;
-    if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
-    el.querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
+    if (collapsedColumns.includes(columnId)) setColumnCollapsed(columnId, false);
+    // After the next paint, so a column that was just expanded has its full width to scroll to.
+    requestAnimationFrame(() => {
+      const el = document.getElementById(`board-column-${columnId}`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+      el.querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
+    });
   };
 
   return (
@@ -1417,6 +1440,7 @@ export default function MeetingKanban() {
                 onClick={() => setShowImportHistory(true)}
                 className="w-10 h-10 flex items-center justify-center text-slate-500 dark:text-neutral-400 hover:text-indigo-600 dark:hover:text-orange-500 hover:bg-slate-100 dark:hover:bg-neutral-800 rounded-lg transition-colors"
                 title="Import History"
+                    aria-label="Import History"
               >
                 <History size={16} />
               </button>
@@ -1426,6 +1450,7 @@ export default function MeetingKanban() {
                 href="/contacts"
                 className="w-10 h-10 flex items-center justify-center text-slate-500 dark:text-neutral-400 hover:text-indigo-600 dark:hover:text-orange-500 hover:bg-slate-100 dark:hover:bg-neutral-800 rounded-lg transition-colors"
                 title="Contacts"
+                    aria-label="Contacts"
               >
                 <Users size={16} />
               </a>
@@ -1435,6 +1460,7 @@ export default function MeetingKanban() {
                 href="/triage"
                 className="w-10 h-10 flex items-center justify-center text-slate-500 dark:text-neutral-400 hover:text-indigo-600 dark:hover:text-orange-500 hover:bg-slate-100 dark:hover:bg-neutral-800 rounded-lg transition-colors"
                 title="Follow-ups"
+                    aria-label="Follow-ups"
               >
                 <Mail size={16} />
               </a>
@@ -1494,6 +1520,7 @@ export default function MeetingKanban() {
                     onClick={() => { setShowImportHistory(true); setMobileMenuOpen(false); }}
                     className="p-1.5 text-slate-400 dark:text-neutral-500 hover:text-indigo-600 dark:hover:text-orange-500 hover:bg-slate-100 dark:hover:bg-neutral-800 rounded-lg transition-colors"
                     title="Import History"
+                    aria-label="Import History"
                   >
                     <History size={16} />
                   </button>
@@ -1501,6 +1528,7 @@ export default function MeetingKanban() {
                     href="/contacts"
                     className="p-1.5 text-slate-400 dark:text-neutral-500 hover:text-indigo-600 dark:hover:text-orange-500 hover:bg-slate-100 dark:hover:bg-neutral-800 rounded-lg transition-colors"
                     title="Contacts"
+                    aria-label="Contacts"
                     onClick={() => setMobileMenuOpen(false)}
                   >
                     <Users size={16} />
@@ -1509,6 +1537,7 @@ export default function MeetingKanban() {
                     href="/triage"
                     className="p-1.5 text-slate-400 dark:text-neutral-500 hover:text-indigo-600 dark:hover:text-orange-500 hover:bg-slate-100 dark:hover:bg-neutral-800 rounded-lg transition-colors"
                     title="Follow-ups"
+                    aria-label="Follow-ups"
                     onClick={() => setMobileMenuOpen(false)}
                   >
                     <Mail size={16} />
@@ -1547,6 +1576,18 @@ export default function MeetingKanban() {
                     </select>
                   </label>
                 </div>
+                <div className="relative mt-2">
+                  <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-neutral-500 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={meetingQuery}
+                    onChange={(e) => setMeetingQuery(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Escape' && meetingQuery) { e.stopPropagation(); setMeetingQuery(''); } }}
+                    placeholder="Find a meeting"
+                    aria-label="Find a meeting by title, attendee or date"
+                    className="w-full pl-8 pr-2 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-slate-700 dark:text-neutral-200 placeholder:text-slate-400 dark:placeholder:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:focus:ring-orange-500"
+                  />
+                </div>
               </div>
 
               {/* Scrollable Meetings List */}
@@ -1565,33 +1606,51 @@ export default function MeetingKanban() {
                 ) : (
                   <div className="space-y-2 pb-2">
                     {(() => {
-                      return sortMeetings(meetings
-                      .map(meeting => {
-                        const meetingTasks = tasks.filter(t => t.meetingId === meeting.id && !t.archived && !t.deleted);
-                        return {
-                          ...meeting,
-                          taskCount: meetingTasks.length,
-                          uncategorizedCount: meetingTasks.filter(t => t.status === 'uncategorized').length
-                        };
-                      })
-                      .filter(meeting => showEmptyMeetings || meeting.taskCount > 0));
-                    })()
-                      .map(meeting => (
-                        <MeetingCard
-                          key={meeting.id}
-                          meeting={meeting}
-                          taskCount={meeting.taskCount}
-                          isSelected={selectedMeeting === meeting.id}
-                          onClick={() => { setSelectedMeeting(meeting.id === selectedMeeting ? null : meeting.id); setMobileMenuOpen(false); }}
-                          onDelete={handleDeleteMeeting}
-                          onEdit={setEditingMeeting}
-                          onViewTranscript={setViewingTranscript}
-                          isEmpty={meeting.taskCount === 0}
-                          hasUncategorized={meeting.uncategorizedCount > 0}
-                        />
-                      ))}
+                      const searching = meetingQuery.trim().length > 0;
+                      const listed = sortMeetings(meetings
+                        .map(meeting => {
+                          const meetingTasks = tasks.filter(t => t.meetingId === meeting.id && !t.archived && !t.deleted);
+                          return {
+                            ...meeting,
+                            taskCount: meetingTasks.length,
+                            uncategorizedCount: meetingTasks.filter(t => t.status === 'uncategorized').length
+                          };
+                        })
+                        // A search looks through every meeting, including the ones with no tasks.
+                        .filter(meeting => (searching ? meetingMatches(meeting, meetingQuery) : (showEmptyMeetings || meeting.taskCount > 0))));
+                      if (searching && listed.length === 0) {
+                        return <p className="text-sm text-slate-500 dark:text-neutral-400 py-6 text-center">No meeting matches “{meetingQuery.trim()}”</p>;
+                      }
+                      // Date headings only make sense when the list is in date order.
+                      const dated = meetingSort === 'date-desc' || meetingSort === 'date-asc';
+                      const groups = dated ? groupMeetings(listed) : [{ key: 'all', label: null, meetings: listed }];
+                      return groups.map(group => (
+                        <section key={group.key} aria-label={group.label || 'Meetings'} className="space-y-2">
+                          {group.label && (
+                            <div className="sticky top-0 z-20 -mx-1 px-1 py-1 bg-white dark:bg-neutral-950 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-neutral-400 flex items-center justify-between">
+                              <span>{group.label}</span>
+                              <span className="tabular-nums font-normal">{group.meetings.length}</span>
+                            </div>
+                          )}
+                          {group.meetings.map(meeting => (
+                            <MeetingCard
+                              key={meeting.id}
+                              meeting={meeting}
+                              taskCount={meeting.taskCount}
+                              isSelected={selectedMeeting === meeting.id}
+                              onClick={() => { setSelectedMeeting(meeting.id === selectedMeeting ? null : meeting.id); setMobileMenuOpen(false); }}
+                              onDelete={handleDeleteMeeting}
+                              onEdit={setEditingMeeting}
+                              onViewTranscript={setViewingTranscript}
+                              isEmpty={meeting.taskCount === 0}
+                              uncategorizedCount={meeting.uncategorizedCount}
+                            />
+                          ))}
+                        </section>
+                      ));
+                    })()}
                     {/* Show empty meetings toggle */}
-                    {meetings.some(m => tasks.filter(t => t.meetingId === m.id && !t.archived && !t.deleted).length === 0) && (
+                    {!meetingQuery.trim() && meetings.some(m => tasks.filter(t => t.meetingId === m.id && !t.archived && !t.deleted).length === 0) && (
                       <button
                         onClick={() => setShowEmptyMeetings(!showEmptyMeetings)}
                         className="w-full text-xs text-slate-400 dark:text-neutral-500 hover:text-slate-600 dark:hover:text-slate-400 py-2 flex items-center justify-center gap-1"
@@ -1837,11 +1896,35 @@ export default function MeetingKanban() {
 
           <SuggestionsPanel state={suggestionsState} tasks={tasks} onEditTask={(task) => setEditingTask(task)} />
 
+          {/* Column index (UX-17): every column one click away, with its count. */}
+          <nav aria-label="Columns" className="hidden md:flex shrink-0 items-center gap-1.5 mb-3 overflow-x-auto pb-1">
+            {[...columns].sort((a, b) => a.order - b.order).map(column => {
+              const count = shownTaskIdsByColumn[column.id] || 0;
+              const folded = collapsedColumns.includes(column.id);
+              return (
+                <button
+                  key={column.id}
+                  onClick={() => jumpToColumn(column.id)}
+                  title={folded ? `Expand and go to ${column.label}` : `Go to ${column.label}`}
+                  className={`shrink-0 flex items-center gap-1.5 pl-2 pr-2.5 py-1 rounded-full text-xs border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:focus-visible:ring-orange-500 ${
+                    folded
+                      ? 'border-dashed border-slate-300 dark:border-neutral-700 text-slate-500 dark:text-neutral-400 hover:bg-slate-100 dark:hover:bg-neutral-800'
+                      : 'border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-slate-700 dark:text-neutral-200 hover:border-slate-300 dark:hover:border-neutral-600'
+                  }`}
+                >
+                  <span aria-hidden="true" className={`w-2 h-2 rounded-full ${(COLUMN_COLORS[column.color] || COLUMN_COLORS.slate).header}`} />
+                  <span className="whitespace-nowrap">{column.label}</span>
+                  <span className="tabular-nums text-slate-500 dark:text-neutral-400">{count}</span>
+                </button>
+              );
+            })}
+          </nav>
+
           {/* Kanban Board */}
           <h2 className="sr-only">Board</h2>
           <div className="flex gap-3 md:gap-4 flex-1 min-h-0 overflow-x-auto snap-x snap-mandatory md:snap-none pb-2 -mx-3 px-3 md:mx-0 md:px-0">
             {columns.sort((a, b) => a.order - b.order).map(column => (
-              <div key={column.id} id={`board-column-${column.id}`} className="relative group snap-start scroll-ml-3 w-[85vw] md:w-auto">
+              <div key={column.id} id={`board-column-${column.id}`} className={`relative group snap-start scroll-ml-3 ${collapsedColumns.includes(column.id) ? 'shrink-0' : 'w-[85vw] md:w-auto'}`}>
                 <Column
                   column={column}
                   tasks={filteredTasks}
@@ -1868,9 +1951,11 @@ export default function MeetingKanban() {
                   selectMode={selectMode && !showTrash}
                   selectedIds={selectedIds}
                   onToggleSelect={toggleSelected}
+                  collapsed={collapsedColumns.includes(column.id)}
+                  onToggleCollapse={() => setColumnCollapsed(column.id, !collapsedColumns.includes(column.id))}
                 />
                 {/* Delete column button for custom columns */}
-                {column.custom && (
+                {column.custom && !collapsedColumns.includes(column.id) && (
                   <button
                     onClick={() => handleDeleteColumn(column.id)}
                     className="absolute top-2 right-2 p-1 text-slate-400 dark:text-neutral-600 hover:text-rose-500 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"

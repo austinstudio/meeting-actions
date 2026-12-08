@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, ArrowUpDown, User } from 'lucide-react';
+import { Plus, ArrowUpDown, User, ChevronsRightLeft, ChevronsLeftRight } from 'lucide-react';
 import { COLUMN_COLORS, isCurrentUser } from '../constants';
 import TaskCard from './TaskCard';
 
@@ -29,7 +29,7 @@ function SkeletonCard() {
   );
 }
 
-export default function Column({ column, tasks, meetings, onDrop, onDeleteTask, onEditTask, onAddTask, onColumnDragStart, onColumnDragEnd, onColumnDragOver, onColumnDrop, isDraggingColumn, showSkeletons, isTrashView, onRestoreTask, onPermanentDelete, onPinTask, onUpdateDueDate, viewDensity, onSortColumn, currentUser, showOnlyMyTasks, onToggleMyTasksFilter, selectMode = false, selectedIds, onToggleSelect }) {
+export default function Column({ column, tasks, meetings, onDrop, onDeleteTask, onEditTask, onAddTask, onColumnDragStart, onColumnDragEnd, onColumnDragOver, onColumnDrop, isDraggingColumn, showSkeletons, isTrashView, onRestoreTask, onPermanentDelete, onPinTask, onUpdateDueDate, viewDensity, onSortColumn, currentUser, showOnlyMyTasks, onToggleMyTasksFilter, selectMode = false, selectedIds, onToggleSelect, collapsed = false, onToggleCollapse }) {
   const [isDragOver, setIsDragOver] = useState(false);
   const [isColumnDragOver, setIsColumnDragOver] = useState(false);
   const [dropIndex, setDropIndex] = useState(null);
@@ -91,6 +91,28 @@ export default function Column({ column, tasks, meetings, onDrop, onDeleteTask, 
 
   const colors = COLUMN_COLORS[column.color] || COLUMN_COLORS.slate;
 
+  // Collapsed: a narrow rail with the name and count (UX-17). It still takes drops, so a card can be
+  // filed into a column without opening it.
+  if (collapsed) {
+    return (
+      <button
+        type="button"
+        onClick={onToggleCollapse}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={(e) => handleDrop(e, columnTasks.length)}
+        title={`Expand ${column.label} (${columnTasks.length})`}
+        aria-label={`Expand column ${column.label}, ${columnTasks.length} tasks`}
+        aria-expanded={false}
+        className={`w-11 shrink-0 h-full rounded-xl ${colors.header} dark:bg-neutral-800 border-2 ${isDragOver ? 'border-slate-900 dark:border-white' : 'border-transparent'} flex flex-col items-center gap-2 py-2 text-white dark:text-slate-200 hover:brightness-110 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 dark:focus-visible:ring-orange-500`}
+      >
+        <span className={`text-xs ${colors.badge} dark:bg-neutral-700 px-1.5 py-0.5 rounded-full tabular-nums`}>{columnTasks.length}</span>
+        <span className="font-semibold text-sm whitespace-nowrap [writing-mode:vertical-rl] flex-1 min-h-0 overflow-hidden">{column.label}</span>
+        <ChevronsLeftRight size={14} className="opacity-70" />
+      </button>
+    );
+  }
+
   return (
     <div
       draggable
@@ -144,6 +166,20 @@ export default function Column({ column, tasks, meetings, onDrop, onDeleteTask, 
             <span className={`text-xs ${colors.badge} text-white dark:bg-neutral-700 dark:text-neutral-300 px-2 py-0.5 rounded-full`}>
               {columnTasks.length}
             </span>
+            {onToggleCollapse && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleCollapse();
+                }}
+                className="p-1 text-white/70 hover:text-white hover:bg-white/20 dark:text-neutral-500 dark:hover:text-neutral-300 dark:hover:bg-neutral-700/50 rounded transition-colors"
+                title="Collapse this column"
+                aria-label={`Collapse column ${column.label}`}
+                aria-expanded={true}
+              >
+                <ChevronsRightLeft size={16} />
+              </button>
+            )}
           </div>
         </div>
       </div>
