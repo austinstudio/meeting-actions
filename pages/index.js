@@ -1956,19 +1956,9 @@ export default function MeetingKanban() {
                   onToggleSelect={toggleSelected}
                   collapsed={collapsedColumns.includes(column.id)}
                   activeTaskId={drawerTask?.id}
+                  onDeleteColumn={column.custom ? () => handleDeleteColumn(column.id) : null}
                   onToggleCollapse={() => setColumnCollapsed(column.id, !collapsedColumns.includes(column.id))}
                 />
-                {/* Delete column button for custom columns */}
-                {column.custom && !collapsedColumns.includes(column.id) && (
-                  <button
-                    onClick={() => handleDeleteColumn(column.id)}
-                    className="absolute top-2 right-2 p-1 text-slate-400 dark:text-neutral-600 hover:text-rose-500 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
-                    title="Delete column"
-                    aria-label={`Delete column ${column.label}`}
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                )}
               </div>
             ))}
           </div>
