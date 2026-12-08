@@ -207,7 +207,7 @@ export function DueDateBadge({ dueDate, status, onChangeDueDate, mine = true }) 
 // Card action icons: a 24px target with a visible focus ring; never invisible while focused.
 const ACTION_BUTTON = 'p-1 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:focus-visible:ring-orange-500';
 
-export default function TaskCard({ task, meeting, onDelete, onEdit, isTrashView, onRestore, onPermanentDelete, onPin, viewDensity = 'normal', currentUser, onUpdateDueDate, selectMode = false, selected = false, onToggleSelect }) {
+export default function TaskCard({ task, meeting, onDelete, onEdit, isTrashView, onRestore, onPermanentDelete, onPin, viewDensity = 'normal', currentUser, onUpdateDueDate, selectMode = false, selected = false, onToggleSelect, active = false }) {
   const [isDragging, setIsDragging] = useState(false);
   const [expandContext, setExpandContext] = useState(false);
   const [expandSubtasks, setExpandSubtasks] = useState(false);
@@ -240,8 +240,8 @@ export default function TaskCard({ task, meeting, onDelete, onEdit, isTrashView,
       draggable={!isTrashView && !isAutoImplementing && !selectMode}
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
-      onClick={selectMode ? () => onToggleSelect?.(task.id) : undefined}
-      onDoubleClick={() => !isTrashView && !selectMode && onEdit(task)}
+      // One click opens the task drawer (UX-16); in select mode it ticks the card instead.
+      onClick={selectMode ? () => onToggleSelect?.(task.id) : isTrashView ? undefined : () => onEdit(task)}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
         if (selectMode && (e.key === ' ' || e.key === 'Enter')) {
@@ -255,7 +255,8 @@ export default function TaskCard({ task, meeting, onDelete, onEdit, isTrashView,
       tabIndex={isTrashView ? -1 : 0}
       role={selectMode ? 'checkbox' : undefined}
       aria-checked={selectMode ? selected : undefined}
-      className={`rounded-lg border ${selected ? 'ring-2 ring-indigo-500 dark:ring-orange-500' : ''} ${selectMode ? '!cursor-pointer' : ''} ${task.status === 'uncategorized' && task.owner && !isCurrentUser(task.owner, currentUser) ? 'border-2 border-red-500' : 'border-slate-200 dark:border-neutral-800'} ${density.padding} ${isTrashView ? 'cursor-default opacity-75' : 'cursor-grab active:cursor-grabbing'} shadow-sm hover:shadow-md transition-all relative group/card ${isDragging ? 'opacity-50 rotate-2' : ''} ${task.pinned ? 'bg-orange-50 dark:bg-[rgb(27_13_1_/_80%)]' : 'bg-white dark:bg-neutral-900'} focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:focus:ring-orange-500`}
+      aria-current={active ? 'true' : undefined}
+      className={`rounded-lg border ${selected || active ? 'ring-2 ring-indigo-500 dark:ring-orange-500' : ''} ${selectMode ? '!cursor-pointer' : ''} ${task.status === 'uncategorized' && task.owner && !isCurrentUser(task.owner, currentUser) ? 'border-2 border-red-500' : 'border-slate-200 dark:border-neutral-800'} ${density.padding} ${isTrashView ? 'cursor-default opacity-75' : 'cursor-grab active:cursor-grabbing'} shadow-sm hover:shadow-md transition-all relative group/card ${isDragging ? 'opacity-50 rotate-2' : ''} ${task.pinned ? 'bg-orange-50 dark:bg-[rgb(27_13_1_/_80%)]' : 'bg-white dark:bg-neutral-900'} focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:focus:ring-orange-500`}
     >
       {task.pinned && (
         <div className="absolute -top-2 -left-2 w-5 h-5 bg-orange-400 dark:bg-orange-500 rounded-full flex items-center justify-center shadow-sm">
@@ -331,8 +332,8 @@ export default function TaskCard({ task, meeting, onDelete, onEdit, isTrashView,
                 onEdit(task);
               }}
               className={`${ACTION_BUTTON} text-slate-500 dark:text-neutral-400 hover:text-indigo-600 dark:hover:text-orange-500`}
-              title="Edit task"
-              aria-label="Edit task"
+              title="Open task"
+              aria-label="Open task"
             >
               <Pencil size={14} />
             </button>

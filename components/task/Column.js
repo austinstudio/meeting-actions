@@ -29,7 +29,7 @@ function SkeletonCard() {
   );
 }
 
-export default function Column({ column, tasks, meetings, onDrop, onDeleteTask, onEditTask, onAddTask, onColumnDragStart, onColumnDragEnd, onColumnDragOver, onColumnDrop, isDraggingColumn, showSkeletons, isTrashView, onRestoreTask, onPermanentDelete, onPinTask, onUpdateDueDate, viewDensity, onSortColumn, currentUser, showOnlyMyTasks, onToggleMyTasksFilter, selectMode = false, selectedIds, onToggleSelect, collapsed = false, onToggleCollapse }) {
+export default function Column({ column, tasks, meetings, onDrop, onDeleteTask, onEditTask, onAddTask, onColumnDragStart, onColumnDragEnd, onColumnDragOver, onColumnDrop, isDraggingColumn, showSkeletons, isTrashView, onRestoreTask, onPermanentDelete, onPinTask, onUpdateDueDate, viewDensity, onSortColumn, currentUser, showOnlyMyTasks, onToggleMyTasksFilter, selectMode = false, selectedIds, onToggleSelect, collapsed = false, onToggleCollapse, activeTaskId }) {
   const [isDragOver, setIsDragOver] = useState(false);
   const [isColumnDragOver, setIsColumnDragOver] = useState(false);
   const [dropIndex, setDropIndex] = useState(null);
@@ -220,6 +220,7 @@ export default function Column({ column, tasks, meetings, onDrop, onDeleteTask, 
               selectMode={selectMode}
               selected={!!selectedIds?.has(task.id)}
               onToggleSelect={onToggleSelect}
+              active={task.id === activeTaskId}
             />
           </div>
         ))}

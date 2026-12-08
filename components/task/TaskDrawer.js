@@ -1,9 +1,20 @@
-import React, { useState, useEffect } from 'react';
-import { X, Pencil, Tag, ListChecks, MessageSquare, History, CheckCircle2, RefreshCw, Send, Github, ExternalLink, Link, AlertTriangle } from 'lucide-react';
-import { priorityColors, TAG_COLORS, PREDEFINED_TAGS } from '../constants';
+import React, { useState, useEffect, useRef } from 'react';
+import { X, Pencil, Tag, ListChecks, MessageSquare, History, CheckCircle2, RefreshCw, Send, Github, ExternalLink, Link, AlertTriangle, FileText, Calendar, User } from 'lucide-react';
+import { priorityColors, TAG_COLORS, PREDEFINED_TAGS, isCurrentUser } from '../constants';
 import { TagBadge, SubtaskProgress } from './TaskCard';
+import { parseDueDate, daysLate, lateLabel, dateFromToday } from '../../lib/board-helpers.mjs';
 
-export default function EditTaskModal({ isOpen, task, onClose, onSave, columns, onAddComment, githubStatus, onRefreshGithubStatus }) {
+// Fields the Edit tab's form holds until Save is pressed. Everything else in the drawer (status, due
+// date and priority on the Overview, tags, subtasks, comments) saves as it is changed.
+const FORM_FIELDS = ['task', 'owner', 'person', 'dueDate', 'priority', 'type', 'context', 'status'];
+
+/**
+ * The task drawer (UX-16): everything the old Edit Task modal did, in a panel beside the board. It opens
+ * on the Overview, which is for reading: the full text, context, source meeting and the facts, with
+ * status, due date and priority changeable in place. Clicking another card swaps the content, so a
+ * column can be read through without opening and closing anything. On a phone it is a bottom sheet.
+ */
+export default function TaskDrawer({ isOpen, task, meeting, onClose, onSave, columns, onAddComment, githubStatus, onRefreshGithubStatus, onSelectMeeting, currentUser, onDirtyChange }) {
   const [formData, setFormData] = useState({
     task: '',
     owner: '',
@@ -19,7 +30,7 @@ export default function EditTaskModal({ isOpen, task, onClose, onSave, columns, 
     githubIssueNumber: null
   });
   const [isSaving, setIsSaving] = useState(false);
-  const [activeTab, setActiveTab] = useState('details');
+  const [activeTab, setActiveTab] = useState('overview');
   const [newComment, setNewComment] = useState('');
   const [isAddingComment, setIsAddingComment] = useState(false);
   const [newTag, setNewTag] = useState('');
@@ -83,7 +94,7 @@ export default function EditTaskModal({ isOpen, task, onClose, onSave, columns, 
           githubIssueUrl: task.githubIssueUrl || null,
           githubIssueNumber: task.githubIssueNumber || null
         });
-        setActiveTab('details');
+        setActiveTab('overview');
         setNewComment('');
         setNewTag('');
         setNewSubtask('');
@@ -98,16 +109,80 @@ export default function EditTaskModal({ isOpen, task, onClose, onSave, columns, 
     }
   }, [isOpen]);
 
+  // The same task changed outside the form (a date pill on the card, a bulk action, the Overview
+  // controls): fields the user has not touched follow it; fields being edited are left alone.
+  const lastTaskRef = useRef(null);
+  useEffect(() => {
+    const previous = lastTaskRef.current;
+    lastTaskRef.current = task;
+    if (!task || !previous || previous.id !== task.id || previous === task) return;
+    setFormData(current => {
+      const next = { ...current };
+      for (const field of FORM_FIELDS) {
+        if ((current[field] ?? '') === (previous[field] ?? '') && (task[field] ?? '') !== (previous[field] ?? '')) next[field] = task[field] ?? '';
+      }
+      for (const field of ['tags', 'subtasks']) {
+        if (JSON.stringify(current[field] || []) === JSON.stringify(previous[field] || [])) next[field] = task[field] || [];
+      }
+      return next;
+    });
+  }, [task]);
+
   const addTag = (tag) => {
     const normalizedTag = tag.toLowerCase().trim().replace(/^#/, '');
     if (normalizedTag && !formData.tags.includes(normalizedTag)) {
-      setFormData({ ...formData, tags: [...formData.tags, normalizedTag] });
+      const tags = [...formData.tags, normalizedTag];
+      setFormData({ ...formData, tags });
+      onSave(task.id, { tags });
     }
     setNewTag('');
   };
 
   const removeTag = (tagToRemove) => {
-    setFormData({ ...formData, tags: formData.tags.filter(t => t !== tagToRemove) });
+    const tags = formData.tags.filter(t => t !== tagToRemove);
+    setFormData({ ...formData, tags });
+    onSave(task.id, { tags });
+  };
+
+  // Unsaved text in the Edit tab. The page asks before swapping to another card, and closing asks too.
+  const isDirty = !!task && isOpen && task.id === currentTaskId
+    && FORM_FIELDS.some(field => (formData[field] ?? '') !== (task[field] ?? (field === 'priority' ? 'medium' : field === 'type' ? 'action' : field === 'status' ? 'todo' : '')));
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  useEffect(() => { onDirtyChangeRef.current?.(isDirty); }, [isDirty]);
+  useEffect(() => () => onDirtyChangeRef.current?.(false), []);
+
+  const resetForm = () => {
+    if (!task) return;
+    setFormData(prev => ({ ...prev, ...Object.fromEntries(FORM_FIELDS.map(field => [field, task[field] ?? prev[field] ?? ''])),
+      owner: task.owner || '', person: task.person || '', dueDate: task.dueDate || '', context: task.context || '', task: task.task || '' }));
+  };
+
+  const requestClose = () => {
+    if (isDirty && !window.confirm('You have unsaved edits to this task. Discard them?')) return;
+    onClose();
+  };
+  const requestCloseRef = useRef(requestClose);
+  requestCloseRef.current = requestClose;
+
+  // Escape closes the drawer, unless a dialog is open on top of it or a field is being typed in.
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') { document.activeElement.blur(); return; }
+      requestCloseRef.current();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isOpen]);
+
+  // Overview controls: one field, saved at once, and mirrored into the Edit form so it never shows a stale value.
+  const quickSave = (fields) => {
+    setFormData(prev => ({ ...prev, ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value ?? ''])) }));
+    onSave(task.id, fields);
   };
 
   const saveSubtasksUpdate = async (updatedSubtasks) => {
@@ -160,14 +235,14 @@ export default function EditTaskModal({ isOpen, task, onClose, onSave, columns, 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setIsSaving(true);
-    await onSave(task.id, formData);
+    await onSave(task.id, { ...formData, dueDate: formData.dueDate || null });
     setIsSaving(false);
-    onClose();
+    setActiveTab('overview');   // the drawer stays open: back to reading what was just saved
   };
 
   const handleMarkAsDone = async () => {
     setIsSaving(true);
-    await onSave(task.id, { ...formData, status: 'done' });
+    await onSave(task.id, { ...formData, dueDate: formData.dueDate || null, status: 'done' });
     setIsSaving(false);
     onClose();
   };
@@ -251,97 +326,175 @@ export default function EditTaskModal({ isOpen, task, onClose, onSave, columns, 
   const comments = task.comments || [];
   const activity = task.activity || [];
 
+  const due = parseDueDate(task.dueDate);
+  const late = task.status !== 'done' ? daysLate(task.dueDate) : 0;
+  const mine = isCurrentUser(task.owner, currentUser);
+  const column = columns.find(c => c.id === task.status);
+  const created = task.createdAt ? new Date(task.createdAt) : null;
+  const tabs = [
+    { id: 'overview', label: 'Overview', icon: FileText },
+    { id: 'details', label: 'Edit', icon: Pencil },
+    { id: 'tags', label: 'Tags', icon: Tag, badge: formData.tags.length || null },
+    { id: 'subtasks', label: 'Subtasks', icon: ListChecks, badge: formData.subtasks.length ? `${formData.subtasks.filter(st => st.completed).length}/${formData.subtasks.length}` : null },
+    { id: 'comments', label: 'Comments', icon: MessageSquare, badge: comments.length || null },
+    { id: 'activity', label: 'Activity', icon: History, badge: activity.length || null },
+  ];
+  const field = 'w-full px-2 py-1.5 text-sm border border-slate-300 dark:border-neutral-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:focus:ring-orange-500 bg-white dark:bg-neutral-950 text-slate-800 dark:text-white';
+  const quick = 'px-2 py-1 text-xs rounded border border-slate-200 dark:border-neutral-600 text-slate-700 dark:text-neutral-200 hover:bg-slate-100 dark:hover:bg-neutral-700 whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:focus-visible:ring-orange-500';
+  const factLabel = 'text-xs font-medium text-slate-500 dark:text-neutral-400 mb-1';
+
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-end md:items-center justify-center z-50 md:p-4">
-      <div className="bg-white dark:bg-neutral-800 rounded-t-xl md:rounded-xl shadow-2xl w-full md:max-w-2xl h-[90vh] md:h-auto md:max-h-[90vh] overflow-hidden flex flex-col border border-transparent dark:border-neutral-600">
-        <div className="flex items-center justify-between p-4 border-b border-slate-200 dark:border-neutral-800 flex-shrink-0">
-          <h2 className="text-lg font-semibold text-slate-800 dark:text-white">Edit Task</h2>
-          <button onClick={onClose} className="text-slate-400 dark:text-neutral-500 hover:text-slate-600 dark:hover:text-neutral-200">
-            <X size={20} />
+    // Phone: a bottom sheet over a backdrop. md–lg: a panel over the right edge of the board (the header
+    // stays clear because the panel lives in the row below it). lg and up: beside the board, in the flow.
+    <div
+      className="fixed inset-0 z-50 bg-black/50 flex items-end md:absolute md:inset-y-0 md:left-auto md:right-0 md:z-40 md:w-[420px] md:bg-transparent md:block lg:static lg:z-auto lg:w-[400px] xl:w-[460px] lg:shrink-0"
+      onMouseDown={(e) => { if (e.target === e.currentTarget) requestClose(); }}
+    >
+      <aside
+        aria-label="Task details"
+        className="bg-white dark:bg-neutral-900 rounded-t-xl md:rounded-none shadow-2xl lg:shadow-none w-full h-[90vh] md:h-full overflow-hidden flex flex-col border-t md:border-t-0 md:border-l border-slate-200 dark:border-neutral-800"
+      >
+        <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-200 dark:border-neutral-800 flex-shrink-0">
+          <h2 className="text-sm font-semibold text-slate-700 dark:text-neutral-200 truncate">
+            {column ? column.label : 'Task'}{isDirty ? ' · unsaved edits' : ''}
+          </h2>
+          <button onClick={requestClose} aria-label="Close task details" title="Close (Esc)" className="p-1 rounded text-slate-500 dark:text-neutral-400 hover:text-slate-700 dark:hover:text-neutral-200 hover:bg-slate-100 dark:hover:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:focus-visible:ring-orange-500">
+            <X size={18} />
           </button>
         </div>
 
-        {/* Tabs */}
-        <div className="flex border-b border-slate-200 dark:border-neutral-800 px-4 overflow-x-auto flex-shrink-0">
-          <button
-            onClick={() => setActiveTab('details')}
-            className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'details'
-                ? 'border-indigo-500 text-indigo-600 dark:text-orange-500'
-                : 'border-transparent text-slate-500 dark:text-neutral-400 hover:text-slate-700 dark:hover:text-neutral-200'
-            }`}
-          >
-            <Pencil size={16} />
-            Details
-          </button>
-          <button
-            onClick={() => setActiveTab('tags')}
-            className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'tags'
-                ? 'border-indigo-500 text-indigo-600 dark:text-orange-500'
-                : 'border-transparent text-slate-500 dark:text-neutral-400 hover:text-slate-700 dark:hover:text-neutral-200'
-            }`}
-          >
-            <Tag size={16} />
-            Tags
-            {formData.tags.length > 0 && (
-              <span className="bg-slate-100 dark:bg-neutral-800 text-slate-600 dark:text-neutral-300 text-xs px-1.5 py-0.5 rounded-full">
-                {formData.tags.length}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => setActiveTab('subtasks')}
-            className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'subtasks'
-                ? 'border-indigo-500 text-indigo-600 dark:text-orange-500'
-                : 'border-transparent text-slate-500 dark:text-neutral-400 hover:text-slate-700 dark:hover:text-neutral-200'
-            }`}
-          >
-            <ListChecks size={16} />
-            Subtasks
-            {formData.subtasks.length > 0 && (
-              <span className="bg-slate-100 dark:bg-neutral-800 text-slate-600 dark:text-neutral-300 text-xs px-1.5 py-0.5 rounded-full">
-                {formData.subtasks.filter(s => s.completed).length}/{formData.subtasks.length}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => setActiveTab('comments')}
-            className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'comments'
-                ? 'border-indigo-500 text-indigo-600 dark:text-orange-500'
-                : 'border-transparent text-slate-500 dark:text-neutral-400 hover:text-slate-700 dark:hover:text-neutral-200'
-            }`}
-          >
-            <MessageSquare size={16} />
-            Comments
-            {comments.length > 0 && (
-              <span className="bg-slate-100 dark:bg-neutral-800 text-slate-600 dark:text-neutral-300 text-xs px-1.5 py-0.5 rounded-full">
-                {comments.length}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => setActiveTab('activity')}
-            className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'activity'
-                ? 'border-indigo-500 text-indigo-600 dark:text-orange-500'
-                : 'border-transparent text-slate-500 dark:text-neutral-400 hover:text-slate-700 dark:hover:text-neutral-200'
-            }`}
-          >
-            <History size={16} />
-            Activity
-            {activity.length > 0 && (
-              <span className="bg-slate-100 dark:bg-neutral-800 text-slate-600 dark:text-neutral-300 text-xs px-1.5 py-0.5 rounded-full">
-                {activity.length}
-              </span>
-            )}
-          </button>
+        {/* Tabs: the open one shows its name, the rest are icons with a count. */}
+        <div role="tablist" aria-label="Task sections" className="flex border-b border-slate-200 dark:border-neutral-800 px-2 flex-shrink-0">
+          {tabs.map(({ id, label, icon: Icon, badge }) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={activeTab === id}
+              aria-label={badge ? `${label} (${badge})` : label}
+              title={label}
+              onClick={() => setActiveTab(id)}
+              className={`flex items-center gap-1.5 px-3 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 dark:focus-visible:ring-orange-500 ${
+                activeTab === id
+                  ? 'border-indigo-500 dark:border-orange-500 text-indigo-600 dark:text-orange-500'
+                  : 'border-transparent text-slate-500 dark:text-neutral-400 hover:text-slate-700 dark:hover:text-neutral-200'
+              }`}
+            >
+              <Icon size={16} />
+              {activeTab === id && <span>{label}</span>}
+              {badge && (
+                <span className="bg-slate-100 dark:bg-neutral-800 text-slate-600 dark:text-neutral-300 text-xs px-1.5 py-0.5 rounded-full tabular-nums">{badge}</span>
+              )}
+            </button>
+          ))}
         </div>
 
         {/* Tab Content */}
         <div className="flex-1 overflow-y-auto">
+          {/* Overview Tab: for reading. Status, due date and priority change in place. */}
+          {activeTab === 'overview' && (
+            <div className="p-4 space-y-4">
+              {meeting && (
+                <button
+                  type="button"
+                  onClick={() => onSelectMeeting?.(meeting.id)}
+                  title="Show only this meeting's tasks on the board"
+                  className="flex items-center gap-1.5 text-xs font-medium text-indigo-600 dark:text-orange-500 hover:underline text-left"
+                >
+                  <Calendar size={12} className="shrink-0" />
+                  <span>{meeting.title}{meeting.date ? ` · ${new Date(meeting.date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}` : ''}</span>
+                </button>
+              )}
+
+              <p className="text-base font-semibold text-slate-900 dark:text-white leading-snug whitespace-pre-wrap break-words">{task.task}</p>
+
+              {task.context && (
+                <p className="text-sm text-slate-600 dark:text-neutral-300 leading-relaxed whitespace-pre-wrap break-words">{task.context}</p>
+              )}
+
+              {formData.tags.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {formData.tags.map(tag => <TagBadge key={tag} tag={tag} />)}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <div>
+                  <div className={factLabel}>Status</div>
+                  <select aria-label="Status" value={task.status || ''} onChange={(e) => quickSave({ status: e.target.value })} className={field}>
+                    {columns.map(col => <option key={col.id} value={col.id}>{col.label}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <div className={factLabel}>Priority</div>
+                  <select aria-label="Priority" value={task.priority || 'medium'} onChange={(e) => quickSave({ priority: e.target.value })} className={field}>
+                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
+                  </select>
+                </div>
+                <div className="col-span-2">
+                  <div className={factLabel}>
+                    Due
+                    {late > 0 && mine && <span className="ml-2 text-rose-700 dark:text-rose-400 font-semibold">{lateLabel(late)}</span>}
+                    {!due && <span className="ml-2 font-normal">no date</span>}
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <input type="date" aria-label="Due date" value={task.dueDate ? String(task.dueDate).slice(0, 10) : ''} onChange={(e) => quickSave({ dueDate: e.target.value || null })} className={`${field} !w-auto`} />
+                    <button type="button" className={quick} onClick={() => quickSave({ dueDate: dateFromToday(1) })}>Tomorrow</button>
+                    <button type="button" className={quick} onClick={() => quickSave({ dueDate: dateFromToday(7) })}>Next week</button>
+                    {due && <button type="button" className={quick} onClick={() => quickSave({ dueDate: null })}>No date</button>}
+                  </div>
+                </div>
+                <div>
+                  <div className={factLabel}>Owner</div>
+                  <div className={`flex items-center gap-1.5 text-sm ${mine ? 'text-indigo-600 dark:text-orange-500 font-medium' : 'text-slate-700 dark:text-neutral-200'}`}>
+                    <User size={14} className="shrink-0" />
+                    <span className="truncate">{task.owner || 'Unassigned'}</span>
+                  </div>
+                </div>
+                <div>
+                  <div className={factLabel}>{task.type === 'follow-up' ? 'Follow up with' : 'Type'}</div>
+                  <div className="text-sm text-slate-700 dark:text-neutral-200 truncate">
+                    {task.type === 'follow-up' ? (task.person || 'Not set') : (task.type || 'action')}
+                  </div>
+                </div>
+                {created && !Number.isNaN(created.getTime()) && (
+                  <div className="col-span-2 text-xs text-slate-500 dark:text-neutral-400">
+                    Added {created.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </div>
+                )}
+              </div>
+
+              {formData.subtasks.length > 0 && (
+                <button type="button" onClick={() => setActiveTab('subtasks')} className="w-full text-left" title="Open subtasks">
+                  <SubtaskProgress subtasks={formData.subtasks} />
+                </button>
+              )}
+
+              <div className="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-neutral-800">
+                {task.status !== 'done' && (
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={handleMarkAsDone}
+                    className="px-3 py-1.5 text-sm bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 disabled:opacity-50 flex items-center gap-1.5"
+                  >
+                    <CheckCircle2 size={14} />
+                    Mark as done
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('details')}
+                  className="px-3 py-1.5 text-sm rounded-lg font-medium border border-slate-200 dark:border-neutral-700 text-slate-700 dark:text-neutral-200 hover:bg-slate-100 dark:hover:bg-neutral-800 flex items-center gap-1.5"
+                >
+                  <Pencil size={14} />
+                  Edit text and owner
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Details Tab */}
           {activeTab === 'details' && (
             <form id="edit-task-form" onSubmit={handleSubmit} className="p-4 space-y-4">
@@ -607,7 +760,7 @@ export default function EditTaskModal({ isOpen, task, onClose, onSave, columns, 
                 <div className="flex gap-3">
                   <button
                     type="button"
-                    onClick={onClose}
+                    onClick={() => { resetForm(); setActiveTab('overview'); }}
                     className="px-4 py-2 text-slate-600 dark:text-neutral-300 hover:text-slate-800 dark:hover:text-slate-100 font-medium"
                   >
                     Cancel
@@ -902,7 +1055,7 @@ export default function EditTaskModal({ isOpen, task, onClose, onSave, columns, 
             </div>
           )}
         </div>
-      </div>
+      </aside>
     </div>
   );
 }

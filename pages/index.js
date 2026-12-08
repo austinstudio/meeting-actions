@@ -13,7 +13,7 @@ import EditMeetingModal from '../components/meeting/EditMeetingModal';
 import TranscriptModal from '../components/meeting/TranscriptModal';
 import ImportHistoryModal from '../components/meeting/ImportHistoryModal';
 import PasteModal from '../components/meeting/PasteModal';
-import EditTaskModal from '../components/task/EditTaskModal';
+import TaskDrawer from '../components/task/TaskDrawer';
 import AddTaskModal from '../components/task/AddTaskModal';
 import AskAIModal from '../components/ai/AskAIModal';
 import SuggestionsPanel, { SuggestionsButton, useSuggestions } from '../components/ai/SmartSuggestionsBar';
@@ -108,7 +108,17 @@ export default function MeetingKanban() {
   const [undoToast, setUndoToast] = useState(null);
   const undoTimer = useRef(null);
   const pendingDeletes = useRef({});
-  const [editingTask, setEditingTask] = useState(null);
+  const [editingTask, setEditingTaskState] = useState(null);
+  // The drawer reports unsaved text in its Edit tab; opening another card asks before discarding it.
+  const drawerDirty = useRef(false);
+  const editingTaskRef = useRef(null);
+  editingTaskRef.current = editingTask;
+  const setEditingTask = (task) => {
+    const current = editingTaskRef.current;
+    if (task && current && task.id !== current.id && drawerDirty.current
+      && !window.confirm('You have unsaved edits to the open task. Discard them?')) return;
+    setEditingTaskState(task);
+  };
   const [editingMeeting, setEditingMeeting] = useState(null);
   const [viewingTranscript, setViewingTranscript] = useState(null);
   const [addingToColumn, setAddingToColumn] = useState(null);
@@ -793,10 +803,6 @@ export default function MeetingKanban() {
           t.id === taskId ? data.task : t
         ));
 
-        // Update editingTask if it's the same task
-        if (editingTask?.id === taskId) {
-          setEditingTask(data.task);
-        }
       }
     } catch (err) {
       console.error('Failed to update task:', err);
@@ -818,10 +824,6 @@ export default function MeetingKanban() {
         setTasks(prev => prev.map(t =>
           t.id === taskId ? data.task : t
         ));
-        // Update editingTask to show new comment
-        if (editingTask?.id === taskId) {
-          setEditingTask(data.task);
-        }
       }
     } catch (err) {
       console.error('Failed to add comment:', err);
@@ -1127,6 +1129,7 @@ export default function MeetingKanban() {
   });
 
   const unfiledTasks = tasks.filter(t => t.status === 'uncategorized' && !t.deleted && !t.archived);
+  const drawerTask = editingTask ? (tasks.find(t => t.id === editingTask.id && !t.deleted) || null) : null;
 
   const shownTasks = filteredTasks
     .filter(t => !(t.status === 'uncategorized' && showOnlyMyTasksInUncategorized && !isCurrentUser(t.owner, currentUser)))
@@ -1385,7 +1388,7 @@ export default function MeetingKanban() {
         </div>
       </header>
 
-      <div className="flex flex-1 min-h-0">
+      <div className="relative flex flex-1 min-h-0">
         {/* Mobile sidebar backdrop */}
         {mobileMenuOpen && (
           <div
@@ -1952,6 +1955,7 @@ export default function MeetingKanban() {
                   selectedIds={selectedIds}
                   onToggleSelect={toggleSelected}
                   collapsed={collapsedColumns.includes(column.id)}
+                  activeTaskId={drawerTask?.id}
                   onToggleCollapse={() => setColumnCollapsed(column.id, !collapsedColumns.includes(column.id))}
                 />
                 {/* Delete column button for custom columns */}
@@ -1977,6 +1981,22 @@ export default function MeetingKanban() {
           </>
           )}
         </main>
+
+        {/* Task drawer (UX-16): beside the board on wide screens, over its right edge on narrower ones. */}
+        <TaskDrawer
+          isOpen={!!drawerTask}
+          task={drawerTask}
+          meeting={drawerTask ? meetings.find(m => m.id === drawerTask.meetingId) : null}
+          columns={columns}
+          currentUser={currentUser}
+          onClose={() => setEditingTaskState(null)}
+          onSave={handleEditTask}
+          onAddComment={handleAddComment}
+          onSelectMeeting={(meetingId) => setSelectedMeeting(meetingId)}
+          onDirtyChange={(dirty) => { drawerDirty.current = dirty; }}
+          githubStatus={githubStatus}
+          onRefreshGithubStatus={fetchGithubStatus}
+        />
       </div>
 
       {/* Modals */}
@@ -2003,17 +2023,6 @@ export default function MeetingKanban() {
         message={confirmModal.message}
         onConfirm={confirmModal.onConfirm}
         onCancel={confirmModal.onCancel}
-      />
-
-      <EditTaskModal
-        isOpen={!!editingTask}
-        task={editingTask}
-        columns={columns}
-        onClose={() => setEditingTask(null)}
-        onSave={handleEditTask}
-        onAddComment={handleAddComment}
-        githubStatus={githubStatus}
-        onRefreshGithubStatus={fetchGithubStatus}
       />
 
       <EditMeetingModal
