@@ -6,7 +6,7 @@ export default function AddTaskModal({ isOpen, columnId, columns, onClose, onSav
     task: '',
     owner: currentUser || 'User',
     person: '',
-    dueDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    dueDate: '',   // undated unless a date is picked
     priority: 'medium',
     type: 'action',
     context: '',
@@ -35,7 +35,7 @@ export default function AddTaskModal({ isOpen, columnId, columns, onClose, onSav
       task: '',
       owner: currentUser || 'User',
       person: '',
-      dueDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+      dueDate: '',   // undated unless a date is picked
       priority: 'medium',
       type: 'action',
       context: '',

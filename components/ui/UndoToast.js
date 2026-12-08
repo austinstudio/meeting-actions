@@ -8,7 +8,7 @@ export default function UndoToast({ toast, onUndo, onDismiss }) {
     <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-3 w-full max-w-md pointer-events-none" role="status" aria-live="polite">
       <div className="pointer-events-auto flex items-center gap-3 rounded-lg bg-slate-900 dark:bg-neutral-800 text-white shadow-xl border border-slate-700 dark:border-neutral-600 pl-4 pr-2 py-2">
         <span className="flex-1 min-w-0 text-sm truncate">{toast.message}</span>
-        {toast.taskId && <button
+        {onUndo && toast.undoable !== false && <button
           onClick={onUndo}
           className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-sm font-semibold text-indigo-200 dark:text-orange-400 hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
         >

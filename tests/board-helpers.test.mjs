@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDueDate, daysLate, isOverdue, lateLabel, tagOptions, syncStatus } from '../lib/board-helpers.mjs';
+import { parseDueDate, daysLate, isOverdue, lateLabel, tagOptions, syncStatus, dateFromToday } from '../lib/board-helpers.mjs';
 
 const at = (y, m, d, h = 12) => new Date(y, m - 1, d, h);
 const iso = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -67,4 +67,12 @@ test('syncStatus is relative and goes stale after 15 minutes', () => {
   assert.deepEqual(syncStatus(synced, plus(37 * 60_000)), { label: 'Synced 37 min ago', stale: true });
   assert.deepEqual(syncStatus(synced, plus(125 * 60_000)), { label: 'Synced 2 h ago', stale: true });
   assert.deepEqual(syncStatus(synced, plus(49 * 3600_000)), { label: 'Synced 2 d ago', stale: true });
+});
+
+test('dateFromToday counts calendar days in the local zone', () => {
+  assert.equal(dateFromToday(1, at(2026, 12, 7, 23)), '2026-12-08');
+  assert.equal(dateFromToday(7, at(2026, 12, 28, 0)), '2027-01-04');
+  assert.equal(dateFromToday(0, at(2026, 3, 8, 1)), '2026-03-08');
+  assert.equal(dateFromToday(1, at(2026, 3, 7, 23)), '2026-03-08', 'across the spring clock change');
+  assert.equal(daysLate(dateFromToday(1, at(2026, 12, 7)), at(2026, 12, 7)), 0);
 });

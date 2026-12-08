@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import Head from 'next/head';
 import { signOut, useSession } from 'next-auth/react';
 import { LogOut } from 'lucide-react';
-import { Calendar, Clock, CheckCircle2, RefreshCw, Plus, FileText, X, Users, Trash2, Archive, Pencil, Search, Sparkles, Bell, History, Sun, Moon, Monitor, Tag, Rows3, Rows4, LayoutList, PanelLeftClose, PanelLeft, Menu, SlidersHorizontal, ArrowUpDown, Gift, Bot, Github, Unlink, Mail } from 'lucide-react';
+import { Calendar, Clock, CheckCircle2, RefreshCw, Plus, FileText, X, Users, Trash2, Archive, Pencil, Search, Sparkles, Bell, History, Sun, Moon, Monitor, Tag, Rows3, Rows4, LayoutList, PanelLeftClose, PanelLeft, Menu, SlidersHorizontal, ArrowUpDown, Gift, Bot, Github, Unlink, Mail, ListChecks } from 'lucide-react';
 import { APP_VERSION, FEATURES, getNewFeatures, getAllFeatures } from '../lib/features';
 
 import { DEFAULT_COLUMNS, COLUMN_COLORS, priorityColors, isCurrentUser } from '../components/constants';
@@ -27,6 +27,7 @@ import SearchInput from '../components/ui/SearchInput';
 import UndoToast from '../components/ui/UndoToast';
 import SyncStatus from '../components/ui/SyncStatus';
 import HeaderStat from '../components/ui/HeaderStat';
+import BulkBar from '../components/task/BulkBar';
 import useIsMobile from '../hooks/useIsMobile';
 import MobileTriage from '../components/mobile/MobileTriage';
 import MobileBoard from '../components/mobile/MobileBoard';
@@ -82,6 +83,10 @@ export default function MeetingKanban() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [confirmModal, setConfirmModal] = useState({ isOpen: false });
   const suggestionsState = useSuggestions(tasks, loading);
+  // Select mode (UX-02): pick many cards, then reschedule / clear / finish / archive them in one go.
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
   // Undo strip for the last task moved to the trash: { taskId, message }.
   const [undoToast, setUndoToast] = useState(null);
   const undoTimer = useRef(null);
@@ -226,13 +231,7 @@ export default function MeetingKanban() {
     const today = new Date().toDateString();
 
     if (lastNotified !== today && tasks.length > 0) {
-      const overdueTasks = tasks.filter(t => {
-        const dueDate = new Date(t.dueDate);
-        dueDate.setHours(0, 0, 0, 0);
-        const now = new Date();
-        now.setHours(0, 0, 0, 0);
-        return dueDate < now && t.status !== 'done' && !t.archived && !t.deleted;
-      });
+      const overdueTasks = tasks.filter(t => isOverdue(t) && isCurrentUser(t.owner, currentUser) && !t.archived && !t.deleted);
 
       if (overdueTasks.length > 0 && canNotify) {
         sendNotification(
@@ -609,7 +608,7 @@ export default function MeetingKanban() {
 
     const title = task.task || 'Task';
     clearTimeout(undoTimer.current);
-    setUndoToast({ taskId, message: `Moved to trash: ${title.slice(0, 60)}${title.length > 60 ? '…' : ''}` });
+    setUndoToast({ message: `Moved to trash: ${title.slice(0, 60)}${title.length > 60 ? '…' : ''}`, undo: () => undoDelete(taskId) });
     undoTimer.current = setTimeout(() => setUndoToast(null), UNDO_WINDOW_MS);
 
     pendingDeletes.current[taskId] = (async () => {
@@ -624,7 +623,7 @@ export default function MeetingKanban() {
         console.error('Failed to delete task:', err);
         await fetchData();   // the server still has the task: put it back on the board
         clearTimeout(undoTimer.current);
-        setUndoToast({ message: 'Could not move that task to the trash. It is back on the board.' });
+        setUndoToast({ message: 'Could not move that task to the trash. It is back on the board.', undoable: false });
         undoTimer.current = setTimeout(() => setUndoToast(null), UNDO_WINDOW_MS);
       } finally {
         delete pendingDeletes.current[taskId];
@@ -632,13 +631,82 @@ export default function MeetingKanban() {
     })();
   };
 
-  const handleUndoDelete = async () => {
-    const taskId = undoToast?.taskId;
-    if (!taskId) return;
-    dismissUndoToast();
+  const undoDelete = async (taskId) => {
     // Let the delete reach the server first, so the restore cannot be overtaken by it.
     await pendingDeletes.current[taskId];
     handleRestoreTask(taskId);
+  };
+
+  const handleUndo = () => {
+    const undo = undoToast?.undo;
+    dismissUndoToast();
+    undo?.();
+  };
+
+  const showToast = (toast) => {
+    clearTimeout(undoTimer.current);
+    setUndoToast(toast);
+    undoTimer.current = setTimeout(() => setUndoToast(null), UNDO_WINDOW_MS);
+  };
+
+  // ---- Bulk actions (select mode) ----
+
+  const toggleSelected = (taskId) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(taskId)) next.delete(taskId); else next.add(taskId);
+      return next;
+    });
+  };
+
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelectedIds(new Set());
+  };
+
+  const postBulk = async (body) => {
+    const res = await fetch('/api/tasks/bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) throw new Error(data.error || `Bulk action failed (${res.status})`);
+    return data;
+  };
+
+  // One request and one write for the whole selection; the toast's Undo puts every task back.
+  const handleBulkApply = async (set, label) => {
+    const ids = [...selectedIds];
+    if (ids.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    const wanted = new Set(ids);
+    const stamp = new Date().toISOString();
+    setTasks(prev => prev.map(t => (wanted.has(t.id) ? { ...t, ...set, ...(set.archived ? { archivedAt: stamp } : {}) } : t)));
+    setSelectedIds(new Set());
+    try {
+      const data = await postBulk({ action: 'update', ids, set });
+      const previous = data.previous || [];
+      showToast({
+        message: `${label}: ${data.count} ${data.count === 1 ? 'task' : 'tasks'}`,
+        undoable: previous.length > 0,
+        undo: async () => {
+          try {
+            await postBulk({ action: 'restore', items: previous });
+          } catch (err) {
+            console.error('Failed to undo bulk action:', err);
+            setError('Could not undo that change.');
+          }
+          fetchData();
+        },
+      });
+    } catch (err) {
+      console.error('Bulk action failed:', err);
+      await fetchData();
+      showToast({ message: `Could not apply that to ${ids.length} tasks. Nothing was changed.`, undoable: false });
+    } finally {
+      setBulkBusy(false);
+    }
   };
 
   const handleRestoreTask = async (taskId) => {
@@ -1004,7 +1072,7 @@ export default function MeetingKanban() {
 
       switch (dueDateFilter) {
         case 'overdue':
-          if (dueDate >= today || t.status === 'done') return false;
+          if (dueDate >= today || t.status === 'done' || !isCurrentUser(t.owner, currentUser)) return false;
           break;
         case 'today':
           if (dueDate.getTime() !== today.getTime()) return false;
@@ -1043,6 +1111,11 @@ export default function MeetingKanban() {
 
   const unfiledTasks = tasks.filter(t => t.status === 'uncategorized' && !t.deleted && !t.archived);
 
+  const shownTaskIds = filteredTasks
+    .filter(t => !(t.status === 'uncategorized' && showOnlyMyTasksInUncategorized && !isCurrentUser(t.owner, currentUser)))
+    .filter(t => columns.some(c => c.id === t.status))
+    .map(t => t.id);
+
   // Tag filter options come from the tags the tasks actually carry (UX-11), not a fixed list.
   const availableTags = tagOptions(
     tasks.filter(t => (showTrash ? t.deleted : !t.deleted && (showArchived ? t.archived : !t.archived))),
@@ -1066,7 +1139,8 @@ export default function MeetingKanban() {
   const stats = {
     total: tasks.filter(t => !t.archived && !t.deleted).length,
     mine: tasks.filter(t => isCurrentUser(t.owner, currentUser) && !t.archived && !t.deleted).length,
-    overdue: tasks.filter(t => isOverdue(t) && !t.archived && !t.deleted).length,
+    // Overdue is what I owe: other people's late tasks show their date quietly and are not counted.
+    overdue: tasks.filter(t => isOverdue(t) && isCurrentUser(t.owner, currentUser) && !t.archived && !t.deleted).length,
     dueToday: tasks.filter(t => {
       const due = parseDueDate(t.dueDate);
       return due && daysLate(t.dueDate) === 0 && due.getTime() <= Date.now() && t.status !== 'done' && !t.archived && !t.deleted;
@@ -1714,6 +1788,22 @@ export default function MeetingKanban() {
               )}
             </div>
 
+            {!showTrash && (
+              <button
+                onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+                aria-pressed={selectMode}
+                title="Select several tasks to reschedule, finish or archive together"
+                className={`hidden md:flex items-center gap-2 px-3 py-1.5 text-sm rounded-lg border transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:focus-visible:ring-orange-500 ${
+                  selectMode
+                    ? 'bg-indigo-100 dark:bg-orange-500/20 border-indigo-200 dark:border-orange-500/40 text-indigo-700 dark:text-orange-500 font-medium'
+                    : 'bg-white dark:bg-neutral-900 border-slate-200 dark:border-neutral-800 text-slate-600 dark:text-neutral-300 hover:border-slate-300 dark:hover:border-neutral-600'
+                }`}
+              >
+                <ListChecks size={16} />
+                Select
+              </button>
+            )}
+
             <SuggestionsButton state={suggestionsState} />
 
             <button
@@ -1732,6 +1822,18 @@ export default function MeetingKanban() {
               Add Column
             </button>
           </div>
+
+          {selectMode && !showTrash && (
+            <BulkBar
+              selectedCount={selectedIds.size}
+              shownCount={shownTaskIds.length}
+              onSelectAll={() => setSelectedIds(new Set(shownTaskIds))}
+              onClear={() => setSelectedIds(new Set())}
+              onApply={handleBulkApply}
+              onExit={exitSelectMode}
+              busy={bulkBusy}
+            />
+          )}
 
           <SuggestionsPanel state={suggestionsState} tasks={tasks} onEditTask={(task) => setEditingTask(task)} />
 
@@ -1763,6 +1865,9 @@ export default function MeetingKanban() {
                   currentUser={currentUser}
                   showOnlyMyTasks={column.id === 'uncategorized' ? showOnlyMyTasksInUncategorized : false}
                   onToggleMyTasksFilter={column.id === 'uncategorized' ? () => setShowOnlyMyTasksInUncategorized(!showOnlyMyTasksInUncategorized) : null}
+                  selectMode={selectMode && !showTrash}
+                  selectedIds={selectedIds}
+                  onToggleSelect={toggleSelected}
                 />
                 {/* Delete column button for custom columns */}
                 {column.custom && (
@@ -1891,7 +1996,7 @@ export default function MeetingKanban() {
         meetings={meetings}
       />
 
-      <UndoToast toast={undoToast} onUndo={handleUndoDelete} onDismiss={dismissUndoToast} />
+      <UndoToast toast={undoToast} onUndo={handleUndo} onDismiss={dismissUndoToast} />
     </div>
   );
 }

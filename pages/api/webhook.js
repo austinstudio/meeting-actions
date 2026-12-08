@@ -169,7 +169,8 @@ An action item MUST have ALL of these characteristics:
 - "Next week" → Following Monday
 - "End of month" or "EOM" → Last day of current month
 - "ASAP" → Tomorrow
-- No date mentioned → Estimate based on urgency (HIGH=2 days, MEDIUM=1 week, LOW=2 weeks)
+- No date mentioned → HIGH priority only: 2 days from today, so urgent items surface. MEDIUM and LOW: null.
+  Never invent a date for a MEDIUM or LOW task: a due date must be one somebody actually stated.
 - Today's date is: ${calendarDate()}
 
 ## Follow-up vs Action:
@@ -196,7 +197,7 @@ Analyze the content and return ONLY valid JSON in this exact format:
     {
       "task": "Clear, actionable description starting with a verb (e.g., 'Send updated mockups to design team')",
       "owner": "Me|PersonName|Unassigned",
-      "dueDate": "YYYY-MM-DD",
+      "dueDate": "YYYY-MM-DD, or null when no date was stated (see Due Date Rules)",
       "priority": "high|medium|low",
       "type": "action|follow-up",
       "person": "Name of person to follow up with (only if type is follow-up, otherwise null)",
@@ -359,7 +360,7 @@ export default async function handler(req, res) {
         meetingId: meetingId,
         task: task.task,
         owner: task.owner || 'Me',
-        dueDate: task.dueDate,
+        dueDate: /^\d{4}-\d{2}-\d{2}$/.test(task.dueDate || '') ? task.dueDate : null,   // undated unless a date was stated
         status: 'uncategorized',
         type: task.type || 'action',
         priority: task.priority || 'medium',

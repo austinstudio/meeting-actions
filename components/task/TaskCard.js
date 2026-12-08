@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { User, Clock, CheckCircle2, ArrowRight, Trash2, Pencil, Pin, X, RotateCcw, RefreshCw, Github, AlertTriangle, Package } from 'lucide-react';
+import { User, Clock, CheckCircle2, ArrowRight, Trash2, Pencil, Pin, X, RotateCcw, RefreshCw, Github, AlertTriangle, Package, Check } from 'lucide-react';
 import { priorityColors, TAG_COLORS, isCurrentUser } from '../constants';
-import { parseDueDate, daysLate, lateLabel } from '../../lib/board-helpers.mjs';
+import { parseDueDate, daysLate, lateLabel, dateFromToday } from '../../lib/board-helpers.mjs';
 
 export function GithubResolutionBadge({ task }) {
   if (!task.githubIssueNumber) return null;
@@ -83,7 +83,7 @@ export function SubtaskProgress({ subtasks = [], compact = false }) {
   );
 }
 
-export function DueDateBadge({ dueDate, status, onChangeDueDate }) {
+export function DueDateBadge({ dueDate, status, onChangeDueDate, mine = true }) {
   const [showDatePicker, setShowDatePicker] = useState(false);
   const pickerRef = useRef(null);
 
@@ -124,11 +124,14 @@ export function DueDateBadge({ dueDate, status, onChangeDueDate }) {
     classes = 'text-slate-500 dark:text-neutral-400';
   } else if (isCompleted) {
     classes = 'text-slate-500 dark:text-neutral-400';
-  } else if (isOverdue) {
+  } else if (isOverdue && mine) {
     // Static, and says how late: with most of the board overdue, a pulsing "Overdue" on every card
     // signalled nothing (UX-01).
     label = lateLabel(late);
     classes = 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-400 px-2 py-0.5 rounded-full font-medium';
+  } else if (isOverdue) {
+    // Someone else's late task: the date, quietly. Overdue is about what the owner of this board owes.
+    classes = 'text-slate-500 dark:text-neutral-400';
   } else if (isToday) {
     label = 'Due Today';
     classes = 'bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400 px-2 py-0.5 rounded-full';
@@ -139,10 +142,17 @@ export function DueDateBadge({ dueDate, status, onChangeDueDate }) {
     classes = 'text-blue-600 dark:text-blue-400';
   }
 
-  const canEdit = (isOverdue || (!date && !isCompleted)) && !!onChangeDueDate;
+  const canEdit = !isCompleted && !!onChangeDueDate;
   const hint = isOverdue
     ? `Was due ${dateText}${canEdit ? '. Click to reschedule' : ''}`
-    : !date && canEdit ? 'Click to set a due date' : undefined;
+    : !canEdit ? undefined : date ? 'Click to change the due date' : 'Click to set a due date';
+
+  const pick = (e, value) => {
+    e.stopPropagation();
+    onChangeDueDate(value);
+    setShowDatePicker(false);
+  };
+  const quick = 'px-2 py-1 text-xs rounded border border-slate-200 dark:border-neutral-600 text-slate-700 dark:text-neutral-200 hover:bg-slate-100 dark:hover:bg-neutral-700 whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:focus-visible:ring-orange-500';
 
   const handleClick = (e) => {
     if (!canEdit) return;
@@ -171,16 +181,22 @@ export function DueDateBadge({ dueDate, status, onChangeDueDate }) {
       </div>
       {showDatePicker && (
         <div
-          className="absolute right-0 top-full mt-1 z-50 bg-white dark:bg-neutral-800 border border-slate-200 dark:border-neutral-700 rounded-lg shadow-lg p-2"
+          className="absolute right-0 bottom-full mb-1 z-50 bg-white dark:bg-neutral-800 border border-slate-200 dark:border-neutral-700 rounded-lg shadow-lg p-2 space-y-2"
           onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setShowDatePicker(false); } }}
         >
+          {/* One-click snooze (UX-02) */}
+          <div className="flex gap-1">
+            <button className={quick} onClick={(e) => pick(e, dateFromToday(1))}>Tomorrow</button>
+            <button className={quick} onClick={(e) => pick(e, dateFromToday(7))}>Next week</button>
+            {date && <button className={quick} onClick={(e) => pick(e, null)}>No date</button>}
+          </div>
           <input
             type="date"
             defaultValue={dueDate || ''}
             onChange={handleDateChange}
-            onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setShowDatePicker(false); } }}
-            className="px-2 py-1 text-sm border border-slate-300 dark:border-neutral-600 rounded focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-neutral-900 dark:text-white"
-            autoFocus
+            aria-label="Pick a due date"
+            className="w-full px-2 py-1 text-sm border border-slate-300 dark:border-neutral-600 rounded focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-neutral-900 dark:text-white"
           />
         </div>
       )}
@@ -191,7 +207,7 @@ export function DueDateBadge({ dueDate, status, onChangeDueDate }) {
 // Card action icons: a 24px target with a visible focus ring; never invisible while focused.
 const ACTION_BUTTON = 'p-1 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:focus-visible:ring-orange-500';
 
-export default function TaskCard({ task, meeting, onDelete, onEdit, isTrashView, onRestore, onPermanentDelete, onPin, viewDensity = 'normal', currentUser, onUpdateDueDate }) {
+export default function TaskCard({ task, meeting, onDelete, onEdit, isTrashView, onRestore, onPermanentDelete, onPin, viewDensity = 'normal', currentUser, onUpdateDueDate, selectMode = false, selected = false, onToggleSelect }) {
   const [isDragging, setIsDragging] = useState(false);
   const [expandContext, setExpandContext] = useState(false);
   const [expandSubtasks, setExpandSubtasks] = useState(false);
@@ -221,18 +237,25 @@ export default function TaskCard({ task, meeting, onDelete, onEdit, isTrashView,
 
   return (
     <div
-      draggable={!isTrashView && !isAutoImplementing}
+      draggable={!isTrashView && !isAutoImplementing && !selectMode}
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
-      onDoubleClick={() => !isTrashView && onEdit(task)}
+      onClick={selectMode ? () => onToggleSelect?.(task.id) : undefined}
+      onDoubleClick={() => !isTrashView && !selectMode && onEdit(task)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && !isTrashView) {
+        if (e.target !== e.currentTarget) return;
+        if (selectMode && (e.key === ' ' || e.key === 'Enter')) {
+          e.preventDefault();
+          onToggleSelect?.(task.id);
+        } else if (e.key === 'Enter' && !isTrashView) {
           e.preventDefault();
           onEdit(task);
         }
       }}
       tabIndex={isTrashView ? -1 : 0}
-      className={`rounded-lg border ${task.status === 'uncategorized' && task.owner && !isCurrentUser(task.owner, currentUser) ? 'border-2 border-red-500' : 'border-slate-200 dark:border-neutral-800'} ${density.padding} ${isTrashView ? 'cursor-default opacity-75' : 'cursor-grab active:cursor-grabbing'} shadow-sm hover:shadow-md transition-all relative group/card ${isDragging ? 'opacity-50 rotate-2' : ''} ${task.pinned ? 'bg-orange-50 dark:bg-[rgb(27_13_1_/_80%)]' : 'bg-white dark:bg-neutral-900'} focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:focus:ring-orange-500`}
+      role={selectMode ? 'checkbox' : undefined}
+      aria-checked={selectMode ? selected : undefined}
+      className={`rounded-lg border ${selected ? 'ring-2 ring-indigo-500 dark:ring-orange-500' : ''} ${selectMode ? '!cursor-pointer' : ''} ${task.status === 'uncategorized' && task.owner && !isCurrentUser(task.owner, currentUser) ? 'border-2 border-red-500' : 'border-slate-200 dark:border-neutral-800'} ${density.padding} ${isTrashView ? 'cursor-default opacity-75' : 'cursor-grab active:cursor-grabbing'} shadow-sm hover:shadow-md transition-all relative group/card ${isDragging ? 'opacity-50 rotate-2' : ''} ${task.pinned ? 'bg-orange-50 dark:bg-[rgb(27_13_1_/_80%)]' : 'bg-white dark:bg-neutral-900'} focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:focus:ring-orange-500`}
     >
       {task.pinned && (
         <div className="absolute -top-2 -left-2 w-5 h-5 bg-orange-400 dark:bg-orange-500 rounded-full flex items-center justify-center shadow-sm">
@@ -251,8 +274,17 @@ export default function TaskCard({ task, meeting, onDelete, onEdit, isTrashView,
         </div>
       )}
 
+      {selectMode && (
+        <div
+          aria-hidden="true"
+          className={`absolute top-2 right-2 w-5 h-5 rounded border-2 flex items-center justify-center ${selected ? 'bg-indigo-600 dark:bg-orange-500 border-indigo-600 dark:border-orange-500' : 'bg-white dark:bg-neutral-900 border-slate-400 dark:border-neutral-500'}`}
+        >
+          {selected && <Check size={14} className="text-white" strokeWidth={3} />}
+        </div>
+      )}
+
       {/* Shown on hover and whenever the card or one of its buttons has keyboard focus (UX-05). */}
-      <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 opacity-0 group-hover/card:opacity-100 group-focus-within/card:opacity-100 group-focus/card:opacity-100 transition-opacity bg-white dark:bg-neutral-800 border border-slate-200 dark:border-neutral-700 rounded-md px-1 py-0.5 shadow-sm">
+      <div className={`${selectMode ? 'hidden' : 'flex'} absolute top-1.5 right-1.5 items-center gap-0.5 opacity-0 group-hover/card:opacity-100 group-focus-within/card:opacity-100 group-focus/card:opacity-100 transition-opacity bg-white dark:bg-neutral-800 border border-slate-200 dark:border-neutral-700 rounded-md px-1 py-0.5 shadow-sm`}>
         {isTrashView ? (
           <>
             <button
@@ -398,7 +430,7 @@ export default function TaskCard({ task, meeting, onDelete, onEdit, isTrashView,
           </span>
           <GithubResolutionBadge task={task} />
         </div>
-        <DueDateBadge dueDate={task.dueDate} status={task.status} onChangeDueDate={!isTrashView && onUpdateDueDate ? (newDate) => onUpdateDueDate(task.id, newDate) : undefined} />
+        <DueDateBadge dueDate={task.dueDate} status={task.status} mine={isCurrentUser(task.owner, currentUser)} onChangeDueDate={!isTrashView && !selectMode && onUpdateDueDate ? (newDate) => onUpdateDueDate(task.id, newDate) : undefined} />
       </div>
     </div>
   );

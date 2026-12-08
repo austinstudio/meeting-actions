@@ -32,7 +32,7 @@ export default async function handler(req, res) {
         meetingId: null, // Manual task, not from a meeting
         task: task,
         owner: owner || 'Me',
-        dueDate: dueDate || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0], // Default: 1 week
+        dueDate: /^\d{4}-\d{2}-\d{2}$/.test(dueDate || '') ? dueDate : null,   // no invented default: undated unless the user picked a date
         status: status || 'todo',
         type: type || 'action',
         priority: priority || 'medium',
