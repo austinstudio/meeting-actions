@@ -24,8 +24,9 @@ import crypto from 'node:crypto';
 import { kv } from '@vercel/kv';
 import { addMeetingWithTasks, findMatchingMeeting, getMeetings, getTasks, getTranscript, saveTranscript, updateMeetings } from '../../lib/meeting-store';
 import { updateTasks } from '../../lib/task-store.mjs';
+import { buildNameIndex, expandTaskNames, teamsRoster } from '../../lib/full-names.mjs';
 import { extractWithGemini, getKnownPeople, buildTaskRecords, reattributeWithGemini } from '../../lib/extract';
-import { applaudMeetingDate, applaudMeetingRecord, applaudTranscriptUpdate, findApplaudDuplicate, hasNamedSpeakerGain, reattributionCandidates, allowedAttributionNames, applyReattribution } from '../../lib/applaud-ingest.mjs';
+import { applaudMeetingDate, applaudMeetingRecord, applaudTranscriptUpdate, findApplaudDuplicate, hasNamedSpeakerGain, reattributionCandidates, allowedAttributionNames, applyReattribution, applaudParticipants, namedSpeakers } from '../../lib/applaud-ingest.mjs';
 import { recordMeetingSignals } from '../../lib/relationships-store.mjs';
 import { withIngestAlert, notifyIngestFailure } from '../../lib/alerts';
 
@@ -159,7 +160,7 @@ async function handler(req, res) {
   try {
     // Relative deadlines ("by Friday") are resolved against the day of the meeting, not the day this
     // webhook happens to arrive: a transcript can be delivered hours or weeks late (hold, retry, resend).
-    ({ extracted } = await extractWithGemini(transcriptText, { people, today: meetingDate }));
+    ({ extracted } = await extractWithGemini(transcriptText, { people, today: meetingDate, participants }));
   } catch (err) {
     // 502 so Applaud retries (5 s / 30 s / 2 min); the alert tells the owner if all three fail.
     console.error('Applaud webhook: Gemini extraction failed:', err);
@@ -177,7 +178,15 @@ async function handler(req, res) {
   }
 
   const meeting = applaudMeetingRecord({ userId, title, extracted, transcriptText, meetingDate, plaudRecordingId, startTimeMs, durationMs, participants, meetingSource });
-  const newTasks = buildTaskRecords(extracted?.tasks, { userId, meetingId: meeting.id, sourceLabel, createdAt: meeting.processedAt });
+  // Full names wherever one person fits: this meeting's Teams names and named speakers first, then
+  // contacts, then anyone seen in at least two Teams-named meetings (lib/full-names.mjs).
+  const nameIndex = buildNameIndex({
+    local: [...(applaudParticipants(participants) || []), ...namedSpeakers(transcriptText)],
+    contacts: people,
+    roster: teamsRoster(allMeetings.filter(m => m.userId === userId)),
+    minRosterMeetings: 2,
+  });
+  const newTasks = expandTaskNames(buildTaskRecords(extracted?.tasks, { userId, meetingId: meeting.id, sourceLabel, createdAt: meeting.processedAt }), nameIndex);
 
   // Transcript is stored in its own key; metadata + tasks are appended to the arrays.
   await addMeetingWithTasks(meeting, newTasks);

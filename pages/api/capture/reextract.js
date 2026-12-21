@@ -7,6 +7,7 @@
 //   POST { action: 'plan',  meetingId }         -> { plan } for that meeting
 //   POST { action: 'apply', meetingId, changes, additions } -> what was applied
 //   POST { action: 'relabel', changes }         -> apply owner relabels (any meeting; "Corey" -> "Me")
+//   POST { action: 'rename',  changes }         -> apply full-name renames ("Mark" -> "Mark Szarka") from GET's nameProposals
 //
 // In scope: the user's meetings with a transcript and at least one task that is neither done,
 // archived nor deleted; the per-day quick-capture meetings are left out (short notes parsed on the phone).
@@ -20,8 +21,27 @@ import { updateTasks } from '../../../lib/task-store.mjs';
 import { getKnownPeople, reextractWithGemini, EXTRACTION_MODEL } from '../../../lib/extract';
 import { applyPlan, planOwnerRelabel, planReextraction, REEXTRACT_USER } from '../../../lib/reextract.mjs';
 import { REATTRIBUTION_USER } from '../../../lib/applaud-ingest.mjs';
+import { planFullNames } from '../../../lib/full-names.mjs';
 
 export const config = { maxDuration: 300 };
+
+/** The user's contacts, for full names and aliases. */
+async function userContacts(userId) {
+  const all = (await kv.get('contacts')) || [];
+  return all.filter(c => c && c.userId === userId && !c.deleted).map(c => ({ name: c.name, aliases: c.aliases || [] }));
+}
+
+/** Every owner / person label on the user's live tasks, with counts, most used first. */
+function ownerCounts(tasks) {
+  const by = new Map();
+  const bump = (name, k) => { if (!name) return; const e = by.get(name) || { name, open: 0, closed: 0, asPerson: 0 }; e[k]++; by.set(name, e); };
+  for (const t of tasks) {
+    if (t.deleted) continue;
+    bump(t.owner, isOpen(t) ? 'open' : 'closed');
+    bump(t.person, 'asPerson');
+  }
+  return [...by.values()].sort((a, b) => (b.open + b.closed) - (a.open + a.closed) || a.name.localeCompare(b.name));
+}
 
 const isOpen = (t) => !t.deleted && !t.archived && t.status !== 'done';
 // Owner changes made by these are not the user's own edits and may be corrected again.
@@ -53,6 +73,8 @@ export default async function handler(req, res) {
       meetings: inScope,
       notInScope: { openTasksButNoTranscript: skippedNoTranscript, quickCaptureDays: quickCapture, openTasksWithoutMeeting: tasks.filter(t => isOpen(t) && !t.meetingId).length },
       ownerRelabel: planOwnerRelabel(tasks),
+      owners: ownerCounts(tasks),
+      nameProposals: planFullNames(tasks, meetings, { contacts: await userContacts(userId) }),
       openOwners: Object.entries(tasks.filter(isOpen).reduce((acc, t) => { acc[t.owner] = (acc[t.owner] || 0) + 1; return acc; }, {})).sort((a, b) => b[1] - a[1]).slice(0, 40),
     });
   }
@@ -64,6 +86,18 @@ export default async function handler(req, res) {
     // Only relabels to "Me" of tasks that currently carry one of the owner's aliases are accepted.
     const allowed = new Map(planOwnerRelabel(tasks).map(c => [c.id, c]));
     const changes = (Array.isArray(body.changes) ? body.changes : []).map(c => allowed.get(c?.id)).filter(Boolean);
+    let r = null;
+    await updateTasks(kv, current => {
+      r = applyPlan(current, { userId, changes });
+      return r.applied ? { tasks: r.tasks } : null;
+    });
+    return res.status(200).json({ ok: true, applied: r.applied, skipped: r.skipped });
+  }
+
+  if (body.action === 'rename') {
+    // Only renames this server would itself propose right now are accepted, matched on task, field and target.
+    const proposed = new Map(planFullNames(tasks, meetings, { contacts: await userContacts(userId) }).map(c => [`${c.id}|${c.field}|${c.to}`, c]));
+    const changes = (Array.isArray(body.changes) ? body.changes : []).map(c => proposed.get(`${c?.id}|${c?.field}|${c?.to}`)).filter(Boolean);
     let r = null;
     await updateTasks(kv, current => {
       r = applyPlan(current, { userId, changes });

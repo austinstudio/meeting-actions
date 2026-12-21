@@ -4,6 +4,8 @@
 //   node --env-file=.env.quicknotes.local scripts/reextract-open-meetings.mjs scope
 //   node --env-file=.env.quicknotes.local scripts/reextract-open-meetings.mjs plan  <plan.json> [maxMeetings]
 //   node --env-file=.env.quicknotes.local scripts/reextract-open-meetings.mjs apply <plan.json>
+//   node --env-file=.env.quicknotes.local scripts/reextract-open-meetings.mjs names <out.json>     (read-only)
+//   node --env-file=.env.quicknotes.local scripts/reextract-open-meetings.mjs rename <names.json>
 //
 // `plan` is metered (one model call per meeting) and writes nothing to the site; it is resumable
 // (meetings already in the plan file are skipped). `apply` makes no model calls and applies exactly
@@ -86,7 +88,17 @@ if (mode === 'scope') {
     writeFileSync(file.replace(/\.json$/, '') + '.applied.json', JSON.stringify(log, null, 1));
   }
   console.log(`Applied ${applied} changes, added ${added} tasks, skipped ${skipped}.`);
+} else if (mode === 'names' && file) {
+  // Read-only: every owner label with counts, and the full-name renames the site would propose.
+  const s = await call('GET');
+  writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), owners: s.owners, nameProposals: s.nameProposals }, null, 1));
+  console.log(`${s.owners.length} owner labels, ${s.nameProposals.length} proposed renames -> ${file}`);
+} else if (mode === 'rename' && file) {
+  // Applies the renames in the file (optionally trimmed by hand). No model calls; one request.
+  const { nameProposals } = JSON.parse(readFileSync(file, 'utf8'));
+  const r = await call('POST', { action: 'rename', changes: nameProposals.slice(0, 5000) });
+  console.log(`renames: ${r.applied} applied, ${r.skipped.length} skipped`);
 } else {
-  console.error('usage: scope | plan <plan.json> [max] | apply <plan.json>');
+  console.error('usage: scope | plan <plan.json> [max] | apply <plan.json> | names <out.json> | rename <names.json>');
   process.exit(1);
 }
