@@ -1,55 +1,72 @@
 // pages/api/ask-ai.js
-// AI Assistant endpoint for conversational queries about tasks and meetings
+// AI Assistant endpoint for conversational queries about tasks and meetings.
+//
+// The model sees every task that is not deleted (open, done and archived) and every meeting with its
+// summary (lib/ask-ai-context.mjs). Transcripts are too large to send up front, so the model asks for
+// the ones a question needs through the get_meeting_transcripts tool. Bounds per question: at most
+// 2 + maxToolRounds model calls, maxTranscripts KV reads, and CALL_TIMEOUT_MS per model call.
 
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { GoogleGenerativeAI, SchemaType } from '@google/generative-ai';
 import { GEMINI_MODEL } from '../../lib/extract';
-import { kv } from '@vercel/kv';
 import { requireAuth } from '../../lib/auth';
-import { buildContext } from '../../lib/ai-context';
+import { getMeetings, getTasks, getTranscript } from '../../lib/meeting-store';
+import { calendarDate } from '../../lib/calendar-date.mjs';
+import { ASK_LIMITS, buildAskContext, cleanHistory, clipTranscript, parseCitations, selectTranscriptIds } from '../../lib/ask-ai-context.mjs';
+
+export const config = { maxDuration: 120 };
+const CALL_TIMEOUT_MS = 28_000;
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
-const SYSTEM_PROMPT = `You are a helpful AI assistant for a task management application called "Meeting Actions". Users import meeting transcripts and you help them extract and manage action items.
+const TRANSCRIPT_TOOL = {
+  functionDeclarations: [{
+    name: 'get_meeting_transcripts',
+    description: `Load the full transcripts of up to ${ASK_LIMITS.maxTranscripts} meetings. Use it whenever the answer depends on what was said in a meeting and the summary is not enough. Pick meetings from the MEETINGS list by title, date, participants and summary.`,
+    parameters: {
+      type: SchemaType.OBJECT,
+      properties: {
+        meeting_ids: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING }, description: 'Meeting ids exactly as shown after "ID:" in the MEETINGS list' },
+      },
+      required: ['meeting_ids'],
+    },
+  }],
+};
 
-You have access to the user's current tasks, meetings, and related data. Use this context to answer their questions helpfully and concisely.
+const SYSTEM_PROMPT = `You are the assistant inside a task management application called "Meeting Actions". The user imports meeting transcripts; the app extracts action items from them.
 
-Your capabilities:
-- Answer questions about tasks (what's due, who owns what, priorities, etc.)
-- Provide summaries and status updates
-- Help find specific tasks or meetings
-- Offer prioritization suggestions
-- Analyze workload and deadlines
+You can see ALL of the user's tasks, including completed and archived ones, and ALL of their meetings with a short summary. You can read any meeting's full transcript by calling get_meeting_transcripts.
 
-IMPORTANT FORMATTING RULES:
-1. When listing tasks, use this EXACT format for each task (one per line):
-   [[TASK:task_id_here]]
+What you do:
+- Answer questions about open work (what is due, who owns what, priorities)
+- Answer questions about completed work (what was finished, when, by whom, from which meeting)
+- Answer questions about what was discussed or decided in meetings. Load the transcripts you need first; do not guess from titles.
+- Summaries, status updates, prioritization suggestions
 
-   The task_id is provided in the context as [ID:xxx]. Extract just the ID part.
-   Example: If context shows [ID:t_1706789123_0], write [[TASK:t_1706789123_0]]
+ACCURACY RULES:
+- Only state what the data shows. If the tasks, summaries and transcripts you have do not answer the question, say so and say what you looked at.
+- If a list in the context says some items are "not shown", mention that your answer may be incomplete.
+- A task's completion date is its "Completed:" field. If a finished task has none, say the date is not recorded.
 
-2. For general text formatting:
-   - Use **bold** for emphasis
-   - Use bullet points with "• " (bullet character) for lists that aren't tasks
-   - Keep paragraphs short and scannable
-   - Use line breaks between sections
+CITATION RULES (always follow):
+1. Every fact that comes from a meeting must be followed, in the same sentence, by a citation of that meeting: [[MEETING:meeting_id]]
+   When the fact comes from a transcript line with a timestamp, include it: [[MEETING:meeting_id@12:34]]
+   Example: The team agreed to move the launch to March [[MEETING:m_1797527520510@14:02]].
+2. To show a task, put this on its own line: [[TASK:task_id]]
+   The UI renders the full task card, so do NOT repeat the task's details in text. The id is what follows "ID:" in the context.
+3. Never invent an id. Only cite ids that appear in the context or in a transcript you loaded.
 
-3. Structure your responses clearly:
-   - Start with a brief summary or direct answer
-   - Then list relevant tasks using the [[TASK:id]] format
-   - End with any suggestions or next steps if appropriate
+FORMATTING:
+- Start with the direct answer.
+- Use **bold** for emphasis and "• " for bullets that are not tasks.
+- Short paragraphs. Human-friendly dates ("Monday", "Dec 15").
 
-4. Date formatting: Use human-friendly formats like "tomorrow", "Monday", "Jan 15"
-
-5. Do NOT include task details in your text - just use [[TASK:id]] and the UI will render the full task card
-
-Example response format:
-You have 3 tasks due this week:
+Example:
+You finished 2 tasks from that meeting last week:
 
 [[TASK:t_123_0]]
 [[TASK:t_123_1]]
-[[TASK:t_123_2]]
 
-I'd suggest prioritizing the first one since it's **high priority** and due tomorrow.
+The decision to drop the pilot was made by Sam [[MEETING:m_456@31:10]].
 
 Current user context:
 `;
@@ -78,67 +95,64 @@ export default async function handler(req, res) {
     }
 
     // Fetch user's data
-    const allTasks = await kv.get('tasks') || [];
-    const allMeetings = await kv.get('meetings') || [];
-
+    const [allTasks, allMeetings] = await Promise.all([getTasks(), getMeetings()]);
     const userTasks = allTasks.filter(t => t.userId === userId);
     const userMeetings = allMeetings.filter(m => m.userId === userId);
 
-    // Build context
-    const { context, tasks, meetings } = buildContext(userTasks, userMeetings);
+    const { context, tasks, meetings } = buildAskContext(userTasks, userMeetings, { today: calendarDate() });
 
-    // Initialize the model
-    const model = genAI.getGenerativeModel({ model: GEMINI_MODEL });
-
-    // Build conversation history for multi-turn
-    const chatHistory = history.map(msg => ({
-      role: msg.role === 'user' ? 'user' : 'model',
-      parts: [{ text: msg.content }]
-    }));
-
-    // Start chat with system context
-    const chat = model.startChat({
-      history: [
-        {
-          role: 'user',
-          parts: [{ text: SYSTEM_PROMPT + context + '\n\nPlease acknowledge you understand your role and have access to my task data.' }]
-        },
-        {
-          role: 'model',
-          parts: [{ text: 'I understand. I\'m your Meeting Actions assistant with access to your tasks and meetings. I can help you query your tasks, get status updates, find specific items, and suggest priorities. What would you like to know?' }]
-        },
-        ...chatHistory
-      ]
+    const model = genAI.getGenerativeModel({
+      model: GEMINI_MODEL,
+      systemInstruction: SYSTEM_PROMPT + context,
+      tools: [TRANSCRIPT_TOOL],
     });
+    const chat = model.startChat({ history: cleanHistory(history) });
+    const send = (request) => chat.sendMessage(request, { timeout: CALL_TIMEOUT_MS });
 
-    // Send the user's message
-    const result = await chat.sendMessage(message);
-    const response = await result.response;
-    const text = response.text();
-
-    // Extract referenced task IDs from response
-    const taskIdMatches = text.match(/\[\[TASK:([\w_]+)\]\]/g) || [];
-    const referencedTaskIds = taskIdMatches.map(m => m.match(/\[\[TASK:([\w_]+)\]\]/)[1]);
-
-    // Get the full task objects for referenced tasks
-    const referencedTasks = tasks.filter(t => referencedTaskIds.includes(t.id));
-
-    // Also include meeting info for those tasks
-    const taskMeetings = {};
-    referencedTasks.forEach(t => {
-      if (t.meetingId) {
-        const meeting = meetings.find(m => m.id === t.meetingId);
-        if (meeting) {
-          taskMeetings[t.meetingId] = { id: meeting.id, title: meeting.title };
-        }
+    let result = await send(String(message).slice(0, 4000));
+    const loaded = new Set();
+    // One extra round past the limit answers any further request with "limit reached", so the model
+    // writes its answer from what it has instead of ending on an unanswered tool call.
+    for (let round = 0; round <= ASK_LIMITS.maxToolRounds; round++) {
+      const calls = result.response.functionCalls() || [];
+      if (calls.length === 0) break;
+      const limits = round < ASK_LIMITS.maxToolRounds ? ASK_LIMITS : { ...ASK_LIMITS, maxTranscripts: 0 };
+      const responses = [];
+      for (const call of calls) {
+        const { allowed, skipped } = selectTranscriptIds(call.args?.meeting_ids, meetings, loaded, limits);
+        const transcripts = await Promise.all(allowed.map(async (id) => {
+          loaded.add(id);
+          const meeting = meetings.find(m => m.id === id);
+          const clipped = clipTranscript(await getTranscript(id));
+          return { meeting_id: id, title: meeting.title, date: meeting.date, truncated: clipped.truncated, transcript: clipped.text };
+        }));
+        responses.push({ functionResponse: { name: call.name, response: { transcripts, skipped } } });
       }
-    });
+      result = await send(responses);
+    }
+    let text = '';
+    try { text = result.response.text(); } catch { text = ''; }
+    if (!text.trim()) {
+      text = 'I could not finish that answer within the limit of transcripts I can read for one question. Try asking about a narrower set of meetings.';
+    }
+
+    // Tasks and meetings cited in the answer, for the UI to render as cards and links.
+    const { taskIds, meetingIds } = parseCitations(text);
+    const referencedTasks = tasks.filter(t => taskIds.includes(t.id));
+    const taskMeetings = {};
+    const cite = (id) => {
+      const meeting = meetings.find(m => m.id === id);
+      if (meeting) taskMeetings[id] = { id: meeting.id, title: meeting.title, date: meeting.date, hasTranscript: !!meeting.hasTranscript };
+    };
+    referencedTasks.forEach(t => { if (t.meetingId) cite(t.meetingId); });
+    meetingIds.forEach(cite);
 
     return res.status(200).json({
       success: true,
       response: text,
       tasks: referencedTasks,
-      meetings: taskMeetings
+      meetings: taskMeetings,
+      transcriptsRead: [...loaded]
     });
 
   } catch (error) {

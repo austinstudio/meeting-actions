@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Bot, Send, ChevronRight, Clock } from 'lucide-react';
+import { X, Bot, Send, ChevronRight, Clock, FileText } from 'lucide-react';
 import useDismissable from '../../hooks/useDismissable';
 
 // Compact task card for AI responses (local to this module)
@@ -67,7 +67,34 @@ function AITaskCard({ task, meeting, onEdit }) {
   );
 }
 
-export default function AskAIModal({ isOpen, onClose, onEditTask, tasks: liveTasks, meetings: liveMeetings }) {
+/** Inline source link: the meeting an answer's statement came from, with the transcript time when given. */
+function MeetingCitation({ meeting, at, onOpen }) {
+  if (!meeting) return null; // an id the model made up cites nothing
+  const label = `${meeting.title}${meeting.date ? `, ${meeting.date}` : ''}${at ? ` at ${at}` : ''}`;
+  const canOpen = !!onOpen && (meeting.hasTranscript || meeting.transcript);
+  const className = 'inline-flex items-center gap-1 align-baseline mx-0.5 px-1.5 py-0.5 rounded text-xs bg-indigo-50 dark:bg-orange-500/15 text-indigo-700 dark:text-orange-400 max-w-full';
+  const body = (
+    <>
+      <FileText size={11} className="shrink-0" />
+      <span className="truncate max-w-[16rem]">{meeting.title}</span>
+      {at && <span className="shrink-0 opacity-75">{at}</span>}
+    </>
+  );
+  if (!canOpen) return <span className={className} title={label}>{body}</span>;
+  return (
+    <button type="button" className={`${className} hover:bg-indigo-100 dark:hover:bg-orange-500/25`} title={`Open transcript: ${label}`} onClick={() => onOpen(meeting)}>
+      {body}
+    </button>
+  );
+}
+
+/** A bullet line's pieces without its leading marker. */
+function stripBullet(parts) {
+  if (!Array.isArray(parts) || typeof parts[0] !== 'string') return parts;
+  return [parts[0].replace(/^\s*[•\-*]\s*/, ''), ...parts.slice(1)];
+}
+
+export default function AskAIModal({ isOpen, onClose, onEditTask, onOpenMeeting, tasks: liveTasks, meetings: liveMeetings }) {
   // Escape closes the dialog and focus returns to the Ask AI button (UX-07).
   useDismissable(isOpen, onClose);
   const [messages, setMessages] = useState([]);
@@ -77,9 +104,12 @@ export default function AskAIModal({ isOpen, onClose, onEditTask, tasks: liveTas
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
 
-  const taskMap = {};
+  // Tasks and meetings the answers cited. The page's own lists win when they have the item (they are
+  // live); the cited copies cover anything the page has not loaded, such as archived tasks.
+  const [cited, setCited] = useState({ tasks: {}, meetings: {} });
+  const taskMap = { ...cited.tasks };
   liveTasks?.forEach(t => { taskMap[t.id] = t; });
-  const meetingMap = {};
+  const meetingMap = { ...cited.meetings };
   liveMeetings?.forEach(m => { meetingMap[m.id] = m; });
 
   useEffect(() => {
@@ -96,6 +126,7 @@ export default function AskAIModal({ isOpen, onClose, onEditTask, tasks: liveTas
     setMessages([]);
     setInput('');
     setReferencedTaskIds(new Set());
+    setCited({ tasks: {}, meetings: {} });
   };
 
   const handleSubmit = async (e) => {
@@ -127,6 +158,13 @@ export default function AskAIModal({ isOpen, onClose, onEditTask, tasks: liveTas
             return updated;
           });
         }
+
+        setCited(prev => {
+          const next = { tasks: { ...prev.tasks }, meetings: { ...prev.meetings } };
+          (data.tasks || []).forEach(t => { next.tasks[t.id] = t; });
+          Object.values(data.meetings || {}).forEach(m => { next.meetings[m.id] = m; });
+          return next;
+        });
 
         setMessages(prev => [...prev, {
           role: 'assistant',
@@ -195,16 +233,21 @@ export default function AskAIModal({ isOpen, onClose, onEditTask, tasks: liveTas
 
       let formatted = line;
 
+      // Inline pieces: **bold** and meeting citations [[MEETING:id]] / [[MEETING:id@12:34]].
       const parts = [];
       let lastIndex = 0;
-      const boldRegex = /\*\*([^*]+)\*\*/g;
+      const inlineRegex = /\*\*([^*]+)\*\*|\[\[MEETING:([\w-]+)(?:@([\d:]+))?\]\]/g;
       let match;
 
-      while ((match = boldRegex.exec(formatted)) !== null) {
+      while ((match = inlineRegex.exec(formatted)) !== null) {
         if (match.index > lastIndex) {
           parts.push(formatted.slice(lastIndex, match.index));
         }
-        parts.push(<strong key={`bold-${i}-${match.index}`} className="font-semibold">{match[1]}</strong>);
+        if (match[1] !== undefined) {
+          parts.push(<strong key={`bold-${i}-${match.index}`} className="font-semibold">{match[1]}</strong>);
+        } else {
+          parts.push(<MeetingCitation key={`cite-${i}-${match.index}`} meeting={meetingMap[match[2]]} at={match[3]} onOpen={onOpenMeeting} />);
+        }
         lastIndex = match.index + match[0].length;
       }
       if (lastIndex < formatted.length) {
@@ -218,7 +261,7 @@ export default function AskAIModal({ isOpen, onClose, onEditTask, tasks: liveTas
         return (
           <div key={i} className="flex gap-2 ml-1">
             <span className="text-indigo-500 dark:text-orange-500">•</span>
-            <span>{typeof content === 'string' ? bulletContent : content}</span>
+            <span>{typeof content === 'string' ? bulletContent : stripBullet(content)}</span>
           </div>
         );
       }
@@ -230,8 +273,8 @@ export default function AskAIModal({ isOpen, onClose, onEditTask, tasks: liveTas
   const suggestedQuestions = [
     "What's due this week?",
     "What should I prioritize today?",
-    "Show me overdue tasks",
-    "Summarize my open items"
+    "What did I complete last week?",
+    "What was decided in my last meeting?"
   ];
 
   if (!isOpen) return null;
@@ -248,7 +291,7 @@ export default function AskAIModal({ isOpen, onClose, onEditTask, tasks: liveTas
               AI Assistant
             </h2>
             <p className="text-xs text-slate-500 dark:text-neutral-400">
-              Ask questions about your tasks and meetings
+              Ask about open and completed work, and what was said in meetings
             </p>
           </div>
           <div className="flex items-center gap-1">
@@ -279,7 +322,7 @@ export default function AskAIModal({ isOpen, onClose, onEditTask, tasks: liveTas
                 How can I help you?
               </h3>
               <p className="text-sm text-slate-500 dark:text-neutral-400 mb-6 max-w-sm">
-                I can answer questions about your tasks, help you find things, and suggest what to prioritize.
+                I can answer questions about open and completed tasks and about what was said in your meetings, with links to where each answer came from.
               </p>
               <div className="flex flex-wrap gap-2 justify-center max-w-md">
                 {suggestedQuestions.map((question, i) => (
@@ -337,7 +380,7 @@ export default function AskAIModal({ isOpen, onClose, onEditTask, tasks: liveTas
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask about your tasks..."
+              placeholder="Ask about your tasks and meetings..."
               className="flex-1 px-4 py-2.5 border border-slate-200 dark:border-neutral-700 rounded-xl bg-white dark:bg-neutral-800 text-slate-800 dark:text-white placeholder-slate-400 dark:placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:focus:ring-orange-500 focus:border-transparent"
               disabled={isLoading}
             />

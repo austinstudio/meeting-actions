@@ -121,6 +121,7 @@ export default function MeetingKanban() {
   };
   const [editingMeeting, setEditingMeeting] = useState(null);
   const [viewingTranscript, setViewingTranscript] = useState(null);
+  const [returnToAskAI, setReturnToAskAI] = useState(false);
   const [addingToColumn, setAddingToColumn] = useState(null);
   const [draggingColumn, setDraggingColumn] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -2037,7 +2038,10 @@ export default function MeetingKanban() {
       <TranscriptModal
         isOpen={!!viewingTranscript}
         meeting={viewingTranscript}
-        onClose={() => setViewingTranscript(null)}
+        onClose={() => {
+          setViewingTranscript(null);
+          if (returnToAskAI) { setReturnToAskAI(false); setShowAskAI(true); }
+        }}
       />
 
       <ImportHistoryModal
@@ -2088,6 +2092,12 @@ export default function MeetingKanban() {
         isOpen={showAskAI}
         onClose={() => setShowAskAI(false)}
         onEditTask={(task) => setEditingTask(task)}
+        onOpenMeeting={(meeting) => {
+          // The transcript opens in place of the assistant, which comes back when the transcript closes.
+          setShowAskAI(false);
+          setReturnToAskAI(true);
+          setViewingTranscript(meeting);
+        }}
         tasks={tasks}
         meetings={meetings}
       />
