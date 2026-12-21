@@ -3,7 +3,8 @@
 //
 // The model sees every task that is not deleted (open, done and archived) and every meeting with its
 // summary (lib/ask-ai-context.mjs). Transcripts are too large to send up front, so the model asks for
-// the ones a question needs through the get_meeting_transcripts tool. Bounds per question: at most
+// the ones a question needs through the get_meeting_transcripts tool; tasks and meetings beyond the
+// small standing context are looked up with find_tasks / find_meetings. Bounds per question: at most
 // 2 + maxToolRounds model calls, maxTranscripts KV reads, and CALL_TIMEOUT_MS per model call; a failed
 // attempt is repeated once on the Flash model.
 
@@ -12,7 +13,7 @@ import { GEMINI_MODEL } from '../../lib/extract';
 import { requireAuth } from '../../lib/auth';
 import { getMeetings, getTasks, getTranscript } from '../../lib/meeting-store';
 import { calendarDate } from '../../lib/calendar-date.mjs';
-import { ASK_LIMITS, buildAskContext, cleanHistory, clipTranscript, parseCitations, selectTranscriptIds } from '../../lib/ask-ai-context.mjs';
+import { ASK_LIMITS, buildAskContext, cleanHistory, clipTranscript, findMeetings, findTasks, parseCitations, selectTranscriptIds } from '../../lib/ask-ai-context.mjs';
 
 // Ask AI uses Gemini 4 Neon (stronger reasoning over long transcripts than the Flash model that
 // extracts tasks). Not gemini-pro-latest: that alias still points at the older 3.1 Pro line, because
@@ -24,23 +25,56 @@ const CALL_TIMEOUT_MS = 60_000;
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
-const TRANSCRIPT_TOOL = {
-  functionDeclarations: [{
-    name: 'get_meeting_transcripts',
-    description: `Load the full transcripts of up to ${ASK_LIMITS.maxTranscripts} meetings. Use it whenever the answer depends on what was said in a meeting and the summary is not enough. Pick meetings from the MEETINGS list by title, date, participants and summary.`,
-    parameters: {
-      type: SchemaType.OBJECT,
-      properties: {
-        meeting_ids: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING }, description: 'Meeting ids exactly as shown after "ID:" in the MEETINGS list' },
+const str = (description) => ({ type: SchemaType.STRING, description });
+const ASK_TOOLS = {
+  functionDeclarations: [
+    {
+      name: 'find_tasks',
+      description: `Search ALL of the user's tasks (open, completed, archived). Returns up to ${ASK_LIMITS.maxFoundTasks} matches and the total count. Use it for anything about tasks that is not already in the context: another person's tasks, completed work in a period, tasks from one meeting, a topic.`,
+      parameters: {
+        type: SchemaType.OBJECT,
+        properties: {
+          text: str('Words that must all appear in the task, its context, owner, or meeting title'),
+          person: str('Name (or part of one) of the owner or the person being followed up with'),
+          state: str('open, done, or all (default all)'),
+          from: { type: SchemaType.STRING, description: 'YYYY-MM-DD' }, to: { type: SchemaType.STRING, description: 'YYYY-MM-DD' },
+          meetingId: str('Only tasks from this meeting id'),
+        },
       },
-      required: ['meeting_ids'],
     },
-  }],
+    {
+      name: 'find_meetings',
+      description: `Search ALL of the user's meetings by title, summary, participant and date. Returns up to ${ASK_LIMITS.maxFoundMeetings} matches, newest first, with summaries, and the total count. Use it to find which meetings to read before loading transcripts.`,
+      parameters: {
+        type: SchemaType.OBJECT,
+        properties: {
+          text: str('Words that must all appear in the title or summary'),
+          participant: str('Name (or part of one) of someone who attended'),
+          from: { type: SchemaType.STRING, description: 'YYYY-MM-DD' }, to: { type: SchemaType.STRING, description: 'YYYY-MM-DD' },
+        },
+      },
+    },
+    {
+      name: 'get_meeting_transcripts',
+      description: `Load the full transcripts of up to ${ASK_LIMITS.maxTranscripts} meetings per question. Use it whenever the answer depends on what was said and the summary is not enough.`,
+      parameters: {
+        type: SchemaType.OBJECT,
+        properties: {
+          meeting_ids: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING }, description: 'Meeting ids exactly as shown after "ID:"' },
+        },
+        required: ['meeting_ids'],
+      },
+    },
+  ],
 };
 
 const SYSTEM_PROMPT = `You are the assistant inside a task management application called "Meeting Actions". The user imports meeting transcripts; the app extracts action items from them.
 
-You can see ALL of the user's tasks, including completed and archived ones, and ALL of their meetings with a short summary. You can read any meeting's full transcript by calling get_meeting_transcripts.
+The context below is only a starting picture: the user's own open tasks, what was finished recently, and the most recent meetings. EVERYTHING else is available through tools, and you must use them rather than answer from the starting picture alone:
+- find_tasks: search all tasks, open and completed, by words, person, state, date or meeting
+- find_meetings: search all meetings by words, participant or date
+- get_meeting_transcripts: read what was actually said in specific meetings
+For a question about a person, a topic or a period, search tasks AND meetings for it first, then read the transcripts that matter most. Ask for several things in one step when you can.
 
 What you do:
 - Answer questions about open work (what is due, who owns what, priorities)
@@ -50,7 +84,7 @@ What you do:
 
 ACCURACY RULES:
 - Only state what the data shows. If the tasks, summaries and transcripts you have do not answer the question, say so and say what you looked at.
-- If a list in the context says some items are "not shown", mention that your answer may be incomplete.
+- A tool result gives the total number of matches. If it shows fewer than the total, or you ran out of transcripts to read, say what your answer is based on (for example "from 6 of 23 meetings").
 - A task's completion date is its "Completed:" field. If a finished task has none, say the date is not recorded.
 
 CITATION RULES (always follow):
@@ -115,7 +149,7 @@ export default async function handler(req, res) {
       const model = genAI.getGenerativeModel({
         model: modelName,
         systemInstruction: SYSTEM_PROMPT + context,
-        tools: [TRANSCRIPT_TOOL],
+        tools: [ASK_TOOLS],
       });
       const chat = model.startChat({ history: cleanHistory(history) });
       const send = (request) => chat.sendMessage(request, { timeout: CALL_TIMEOUT_MS });
@@ -130,14 +164,25 @@ export default async function handler(req, res) {
         const limits = round < ASK_LIMITS.maxToolRounds ? ASK_LIMITS : { ...ASK_LIMITS, maxTranscripts: 0 };
         const responses = [];
         for (const call of calls) {
-          const { allowed, skipped } = selectTranscriptIds(call.args?.meeting_ids, meetings, loaded, limits);
-          const transcripts = await Promise.all(allowed.map(async (id) => {
-            loaded.add(id);
-            const meeting = meetings.find(m => m.id === id);
-            const clipped = clipTranscript(await getTranscript(id));
-            return { meeting_id: id, title: meeting.title, date: meeting.date, truncated: clipped.truncated, transcript: clipped.text };
-          }));
-          responses.push({ functionResponse: { name: call.name, response: { transcripts, skipped } } });
+          let response;
+          if (call.name === 'find_tasks') {
+            response = findTasks(tasks, meetings, call.args || {});
+          } else if (call.name === 'find_meetings') {
+            response = findMeetings(meetings, call.args || {});
+          } else if (call.name === 'get_meeting_transcripts') {
+            const { allowed, skipped } = selectTranscriptIds(call.args?.meeting_ids, meetings, loaded, limits);
+            const transcripts = await Promise.all(allowed.map(async (id) => {
+              loaded.add(id);
+              const meeting = meetings.find(m => m.id === id);
+              const clipped = clipTranscript(await getTranscript(id));
+              return { meeting_id: id, title: meeting.title, date: meeting.date, truncated: clipped.truncated, transcript: clipped.text };
+            }));
+            response = { transcripts, skipped };
+          } else {
+            response = { error: 'unknown tool' };
+          }
+          if (round >= ASK_LIMITS.maxToolRounds) response = { error: 'No more lookups are allowed for this question. Answer now from what you have.' };
+          responses.push({ functionResponse: { name: call.name, response } });
         }
         result = await send(responses);
       }

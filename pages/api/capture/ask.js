@@ -19,14 +19,10 @@ export default async function handler(req, res) {
   const [tasks, meetings] = await Promise.all([getTasks(), getMeetings()]);
   const mine = tasks.filter(t => t.userId === userId), myMeetings = meetings.filter(m => m.userId === userId);
   const { context, tasks: shownTasks, meetings: shownMeetings } = buildAskContext(mine, myMeetings, { today: calendarDate() });
-  const section = (from, to) => { const a = context.indexOf(from), b = to ? context.indexOf(to) : context.length; return a < 0 ? 0 : (b < 0 ? context.length : b) - a; };
   return res.status(200).json({
     contextChars: context.length,
     approxTokens: Math.round(context.length / 4),
-    openTasksChars: section('OPEN TASKS', 'COMPLETED AND ARCHIVED TASKS'),
-    closedTasksChars: section('COMPLETED AND ARCHIVED TASKS', '\nMEETINGS ('),
-    meetingsChars: section('\nMEETINGS ('),
-    tasksShown: shownTasks.length, tasksTotal: mine.filter(t => !t.deleted).length,
-    meetingsShown: shownMeetings.length, meetingsTotal: myMeetings.length,
+    tasksSearchable: shownTasks.length,
+    meetingsSearchable: shownMeetings.length,
   });
 }
