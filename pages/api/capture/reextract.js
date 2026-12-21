@@ -7,7 +7,8 @@
 //   POST { action: 'plan',  meetingId }         -> { plan } for that meeting
 //   POST { action: 'apply', meetingId, changes, additions } -> what was applied
 //   POST { action: 'relabel', changes }         -> apply owner relabels (any meeting; "Corey" -> "Me")
-//   POST { action: 'rename',  changes }         -> apply full-name renames ("Mark" -> "Mark Szarka") from GET's nameProposals
+//   POST { action: 'rename',  changes, pairs }  -> apply full-name renames ("Mark" -> "Mark Szarka") from GET's nameProposals,
+//                                                plus owner-confirmed { from, to } pairs applied to every task labelled `from`
 //
 // In scope: the user's meetings with a transcript and at least one task that is neither done,
 // archived nor deleted; the per-day quick-capture meetings are left out (short notes parsed on the phone).
@@ -98,6 +99,16 @@ export default async function handler(req, res) {
     // Only renames this server would itself propose right now are accepted, matched on task, field and target.
     const proposed = new Map(planFullNames(tasks, meetings, { contacts: await userContacts(userId) }).map(c => [`${c.id}|${c.field}|${c.to}`, c]));
     const changes = (Array.isArray(body.changes) ? body.changes : []).map(c => proposed.get(`${c?.id}|${c?.field}|${c?.to}`)).filter(Boolean);
+    // Pairs the owner confirmed by hand ("Utsab" is Utsav Haldar): every live task carrying exactly `from`.
+    const clean = v => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 80) : '');
+    for (const pair of (Array.isArray(body.pairs) ? body.pairs : []).slice(0, 200)) {
+      const from = clean(pair?.from), to = clean(pair?.to);
+      if (!from || !to || from === to || from === 'Me' || from === 'Unassigned') continue;
+      for (const t of tasks) {
+        if (t.deleted) continue;
+        for (const field of ['owner', 'person']) if (t[field] === from) changes.push({ id: t.id, field, from, to, why: 'full name' });
+      }
+    }
     let r = null;
     await updateTasks(kv, current => {
       r = applyPlan(current, { userId, changes });

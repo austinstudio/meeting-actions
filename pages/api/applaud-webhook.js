@@ -24,7 +24,7 @@ import crypto from 'node:crypto';
 import { kv } from '@vercel/kv';
 import { addMeetingWithTasks, findMatchingMeeting, getMeetings, getTasks, getTranscript, saveTranscript, updateMeetings } from '../../lib/meeting-store';
 import { updateTasks } from '../../lib/task-store.mjs';
-import { buildNameIndex, expandTaskNames, teamsRoster } from '../../lib/full-names.mjs';
+import { buildNameIndex, expandTaskNames, fullNamesInUse, teamsRoster } from '../../lib/full-names.mjs';
 import { extractWithGemini, getKnownPeople, buildTaskRecords, reattributeWithGemini } from '../../lib/extract';
 import { applaudMeetingDate, applaudMeetingRecord, applaudTranscriptUpdate, findApplaudDuplicate, hasNamedSpeakerGain, reattributionCandidates, allowedAttributionNames, applyReattribution, applaudParticipants, namedSpeakers } from '../../lib/applaud-ingest.mjs';
 import { recordMeetingSignals } from '../../lib/relationships-store.mjs';
@@ -184,6 +184,7 @@ async function handler(req, res) {
     local: [...(applaudParticipants(participants) || []), ...namedSpeakers(transcriptText)],
     contacts: people,
     roster: teamsRoster(allMeetings.filter(m => m.userId === userId)),
+    others: fullNamesInUse((await getTasks()).filter(t => t.userId === userId)),
     minRosterMeetings: 2,
   });
   const newTasks = expandTaskNames(buildTaskRecords(extracted?.tasks, { userId, meetingId: meeting.id, sourceLabel, createdAt: meeting.processedAt }), nameIndex);

@@ -95,8 +95,8 @@ if (mode === 'scope') {
   console.log(`${s.owners.length} owner labels, ${s.nameProposals.length} proposed renames -> ${file}`);
 } else if (mode === 'rename' && file) {
   // Applies the renames in the file (optionally trimmed by hand). No model calls; one request.
-  const { nameProposals } = JSON.parse(readFileSync(file, 'utf8'));
-  const r = await call('POST', { action: 'rename', changes: nameProposals.slice(0, 5000) });
+  const { nameProposals = [], pairs = [] } = JSON.parse(readFileSync(file, 'utf8'));
+  const r = await call('POST', { action: 'rename', changes: nameProposals.slice(0, 5000), pairs });
   console.log(`renames: ${r.applied} applied, ${r.skipped.length} skipped`);
 } else {
   console.error('usage: scope | plan <plan.json> [max] | apply <plan.json> | names <out.json> | rename <names.json>');

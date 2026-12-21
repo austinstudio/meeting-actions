@@ -21,11 +21,12 @@ test('roster: full Teams names only, the owner left out, "Last, First" turned ro
 
 test('a short or misspelt name becomes the full name when exactly one person fits', () => {
   assert.equal(full('Mark'), 'Mark Szarka');
-  assert.equal(full('mark szarka'), 'Mark Szarka');           // casing only
-  assert.equal(full('Utsab'), 'Utsav Haldar');                // one letter off
+  assert.equal(full('Utsab'), null);                          // a misheard first name is not guessed from the roster
+  assert.equal(full('Utsab', ['Utsav Haldar']), 'Utsav Haldar'); // only among the meeting's own people
   assert.equal(full('John Grumbacher'), 'John Gruenbacher');  // misspelt surname
   assert.equal(full('Mira'), 'Meera Madhaven');               // contact alias
   assert.equal(full('Mark Szarka'), null);                    // already right
+  assert.equal(full('mark szarka'), null);                    // capitals alone are not a rename
 });
 
 test('ambiguous, unknown, groups, labels and the owner are left alone', () => {
@@ -33,6 +34,13 @@ test('ambiguous, unknown, groups, labels and the owner are left alone', () => {
   assert.equal(full('David', ['David Pate', 'Mark Szarka']), 'David Pate'); // the meeting decides
   assert.equal(full('David', ['David Pate', 'David Glenn']), null);
   assert.equal(full('Zack'), null);
+  // Exact fits anywhere beat near fits: Martin is Martin Eberle in the roster, not the contact Marlin.
+  const withMartin = buildNameIndex({ contacts: [{ name: 'Marlin Metzger', aliases: [] }], roster: [{ name: 'Martin Eberle', meetings: 2 }], aliases });
+  assert.equal(resolveFullName('Martin', withMartin)?.name, 'Martin Eberle');
+  // A roster-only fit is dropped when another full name in use shares the first name (but not a misspelling of the same person).
+  const others = (list) => buildNameIndex({ roster: [{ name: 'John Gruenbacher', meetings: 5 }], others: list, aliases });
+  assert.equal(resolveFullName('John', others(['John Gill']))?.name ?? null, null);
+  assert.equal(resolveFullName('John', others(['John Grumbacher']))?.name, 'John Gruenbacher');
   assert.equal(full('Lauren'), 'Lauren Lynch');               // contacts; the dry run shows the tier for review
   for (const n of ['Me', 'Unassigned', 'Corey', 'Speaker A', 'BTC team', 'Carson and Alex', 'All POs', 'JP', '']) assert.equal(full(n), null, n);
   assert.equal(resolveFullName('Mark', buildNameIndex({ roster, minRosterMeetings: 3, aliases })), null);
