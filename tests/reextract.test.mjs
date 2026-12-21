@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyPlan, canonicalOwner, ownerAliases, planOwnerRelabel, planReextraction, REEXTRACT_USER } from '../lib/reextract.mjs';
+import { applyPlan, canonicalOwner, ownerAliases, planOwnerRelabel, planReextraction, sanitizePlan, REEXTRACT_USER } from '../lib/reextract.mjs';
 
 const aliases = ownerAliases({ OWNER_ALIASES: "Corey;Corey O'Brien;O'Brien, Corey" });
 const hand = (field) => ({ type: 'update', field, user: 'Corey', timestamp: '2026-12-01T00:00:00Z' });
@@ -77,4 +77,19 @@ test('apply: only what the plan saw, logged, and no duplicates on a second run',
   const again = applyPlan(r.tasks, { userId: 'u', meetingId: 'm', ...plan, now });
   assert.deepEqual([again.applied, again.added], [0, 0]);
   assert.equal(again.tasks, r.tasks);
+});
+
+test('plan: an owner never becomes a speaker label or Unassigned, and a title never names a label', () => {
+  const tasks = ['a', 'b', 'c', 'd'].map(id => ({ id, userId: 'u', meetingId: 'm', task: `task ${id}`, owner: 'Me', status: 'todo' }));
+  const plan = planReextraction(tasks, [
+    { existingId: 'a', task: 'task a', owner: 'Speaker 2' },
+    { existingId: 'b', task: 'task b', owner: 'Unassigned' },
+    { existingId: 'c', task: 'Follow up with Speaker A about tickets', owner: 'Me', titleInaccurate: true },
+    { existingId: 'd', task: 'task d', owner: 'Caroline Truong Yeater' },
+    { existingId: null, task: 'New thing', owner: 'Speaker B' },
+  ], { aliases });
+  assert.deepEqual(plan.changes, [{ id: 'd', field: 'owner', from: 'Me', to: 'Caroline Truong Yeater' }]);
+  assert.equal(plan.additions[0].owner, 'Unassigned');
+  assert.equal(plan.skipped.length, 3);
+  assert.deepEqual(sanitizePlan(plan).changes, plan.changes);
 });
