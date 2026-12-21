@@ -151,10 +151,20 @@ export default async function handler(req, res) {
         systemInstruction: SYSTEM_PROMPT + context,
         tools: [ASK_TOOLS],
       });
-      const chat = model.startChat({ history: cleanHistory(history) });
-      const send = (request) => chat.sendMessage(request, { timeout: CALL_TIMEOUT_MS });
+      // The conversation is kept here instead of in the SDK's chat session: that session sends tool
+      // results with role "function", which the current models reject ("Role 'function' is not
+      // supported"); they want role "user". The model's own turns are passed back untouched, because
+      // they carry the signatures the model needs to continue after a tool call.
+      const contents = [...cleanHistory(history), { role: 'user', parts: [{ text: String(message).slice(0, 4000) }] }];
+      const send = async (parts) => {
+        if (parts) contents.push({ role: 'user', parts });
+        const r = await model.generateContent({ contents }, { timeout: CALL_TIMEOUT_MS });
+        const turn = r.response.candidates?.[0]?.content;
+        if (turn) contents.push({ ...turn, role: 'model' });
+        return r;
+      };
 
-      let result = await send(String(message).slice(0, 4000));
+      let result = await send(null);
       loaded.clear();
       // One extra round past the limit answers any further request with "limit reached", so the model
       // writes its answer from what it has instead of ending on an unanswered tool call.
