@@ -174,7 +174,7 @@ export default function AskAIModal({ isOpen, onClose, onEditTask, onOpenMeeting,
       } else {
         setMessages(prev => [...prev, {
           role: 'assistant',
-          content: 'Sorry, I encountered an error. Please try again.'
+          content: `Sorry, I encountered an error. Please try again.${data?.details ? `\n\n(${String(data.details).slice(0, 300)})` : ''}`
         }]);
       }
     } catch (error) {
