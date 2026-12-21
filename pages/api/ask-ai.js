@@ -4,7 +4,8 @@
 // The model sees every task that is not deleted (open, done and archived) and every meeting with its
 // summary (lib/ask-ai-context.mjs). Transcripts are too large to send up front, so the model asks for
 // the ones a question needs through the get_meeting_transcripts tool. Bounds per question: at most
-// 2 + maxToolRounds model calls, maxTranscripts KV reads, and CALL_TIMEOUT_MS per model call.
+// 2 + maxToolRounds model calls, maxTranscripts KV reads, and CALL_TIMEOUT_MS per model call; a failed
+// attempt is repeated once on the Flash model.
 
 import { GoogleGenerativeAI, SchemaType } from '@google/generative-ai';
 import { GEMINI_MODEL } from '../../lib/extract';
@@ -13,8 +14,12 @@ import { getMeetings, getTasks, getTranscript } from '../../lib/meeting-store';
 import { calendarDate } from '../../lib/calendar-date.mjs';
 import { ASK_LIMITS, buildAskContext, cleanHistory, clipTranscript, parseCitations, selectTranscriptIds } from '../../lib/ask-ai-context.mjs';
 
-export const config = { maxDuration: 120 };
-const CALL_TIMEOUT_MS = 28_000;
+// Ask AI uses the Pro model (stronger reasoning over long transcripts than the Flash model that
+// extracts tasks). ASK_AI_MODEL overrides it without a code change.
+const ASK_AI_MODEL = process.env.ASK_AI_MODEL || 'gemini-pro-latest';
+
+export const config = { maxDuration: 300 };
+const CALL_TIMEOUT_MS = 60_000;
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
@@ -101,39 +106,57 @@ export default async function handler(req, res) {
 
     const { context, tasks, meetings } = buildAskContext(userTasks, userMeetings, { today: calendarDate() });
 
-    const model = genAI.getGenerativeModel({
-      model: GEMINI_MODEL,
-      systemInstruction: SYSTEM_PROMPT + context,
-      tools: [TRANSCRIPT_TOOL],
-    });
-    const chat = model.startChat({ history: cleanHistory(history) });
-    const send = (request) => chat.sendMessage(request, { timeout: CALL_TIMEOUT_MS });
-
-    let result = await send(String(message).slice(0, 4000));
+    // The stronger model answers; if it fails (alias withdrawn, overloaded, timed out) the question is
+    // asked once more of the extraction model, so one question is at most two bounded attempts.
+    const startedAt = Date.now();
     const loaded = new Set();
-    // One extra round past the limit answers any further request with "limit reached", so the model
-    // writes its answer from what it has instead of ending on an unanswered tool call.
-    for (let round = 0; round <= ASK_LIMITS.maxToolRounds; round++) {
-      const calls = result.response.functionCalls() || [];
-      if (calls.length === 0) break;
-      const limits = round < ASK_LIMITS.maxToolRounds ? ASK_LIMITS : { ...ASK_LIMITS, maxTranscripts: 0 };
-      const responses = [];
-      for (const call of calls) {
-        const { allowed, skipped } = selectTranscriptIds(call.args?.meeting_ids, meetings, loaded, limits);
-        const transcripts = await Promise.all(allowed.map(async (id) => {
-          loaded.add(id);
-          const meeting = meetings.find(m => m.id === id);
-          const clipped = clipTranscript(await getTranscript(id));
-          return { meeting_id: id, title: meeting.title, date: meeting.date, truncated: clipped.truncated, transcript: clipped.text };
-        }));
-        responses.push({ functionResponse: { name: call.name, response: { transcripts, skipped } } });
+    const answerWith = async (modelName) => {
+      const model = genAI.getGenerativeModel({
+        model: modelName,
+        systemInstruction: SYSTEM_PROMPT + context,
+        tools: [TRANSCRIPT_TOOL],
+      });
+      const chat = model.startChat({ history: cleanHistory(history) });
+      const send = (request) => chat.sendMessage(request, { timeout: CALL_TIMEOUT_MS });
+
+      let result = await send(String(message).slice(0, 4000));
+      loaded.clear();
+      // One extra round past the limit answers any further request with "limit reached", so the model
+      // writes its answer from what it has instead of ending on an unanswered tool call.
+      for (let round = 0; round <= ASK_LIMITS.maxToolRounds; round++) {
+        const calls = result.response.functionCalls() || [];
+        if (calls.length === 0) break;
+        const limits = round < ASK_LIMITS.maxToolRounds ? ASK_LIMITS : { ...ASK_LIMITS, maxTranscripts: 0 };
+        const responses = [];
+        for (const call of calls) {
+          const { allowed, skipped } = selectTranscriptIds(call.args?.meeting_ids, meetings, loaded, limits);
+          const transcripts = await Promise.all(allowed.map(async (id) => {
+            loaded.add(id);
+            const meeting = meetings.find(m => m.id === id);
+            const clipped = clipTranscript(await getTranscript(id));
+            return { meeting_id: id, title: meeting.title, date: meeting.date, truncated: clipped.truncated, transcript: clipped.text };
+          }));
+          responses.push({ functionResponse: { name: call.name, response: { transcripts, skipped } } });
+        }
+        result = await send(responses);
       }
-      result = await send(responses);
-    }
-    let text = '';
-    try { text = result.response.text(); } catch { text = ''; }
-    if (!text.trim()) {
-      text = 'I could not finish that answer within the limit of transcripts I can read for one question. Try asking about a narrower set of meetings.';
+      let text = '';
+      try { text = result.response.text(); } catch { text = ''; }
+      if (!text.trim()) {
+        text = 'I could not finish that answer within the limit of transcripts I can read for one question. Try asking about a narrower set of meetings.';
+      }
+      return text;
+    };
+    let usedModel = ASK_AI_MODEL;
+    let text;
+    try {
+      text = await answerWith(ASK_AI_MODEL);
+    } catch (err) {
+      // No second attempt when the first used up the time the function is allowed.
+      if (ASK_AI_MODEL === GEMINI_MODEL || Date.now() - startedAt > 120_000) throw err;
+      console.error(`Ask AI: ${ASK_AI_MODEL} failed, retrying with ${GEMINI_MODEL}:`, err?.message || err);
+      usedModel = GEMINI_MODEL;
+      text = await answerWith(GEMINI_MODEL);
     }
 
     // Tasks and meetings cited in the answer, for the UI to render as cards and links.
@@ -152,7 +175,8 @@ export default async function handler(req, res) {
       response: text,
       tasks: referencedTasks,
       meetings: taskMeetings,
-      transcriptsRead: [...loaded]
+      transcriptsRead: [...loaded],
+      model: usedModel
     });
 
   } catch (error) {

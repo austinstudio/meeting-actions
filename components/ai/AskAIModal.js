@@ -144,7 +144,7 @@ export default function AskAIModal({ isOpen, onClose, onEditTask, onOpenMeeting,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: userMessage,
-          history: messages.filter(m => !m.tasks)
+          history: messages.filter(m => !m.tasks).map(m => ({ role: m.role, content: m.content }))
         })
       });
 
@@ -168,7 +168,8 @@ export default function AskAIModal({ isOpen, onClose, onEditTask, onOpenMeeting,
 
         setMessages(prev => [...prev, {
           role: 'assistant',
-          content: data.response
+          content: data.response,
+          model: data.model
         }]);
       } else {
         setMessages(prev => [...prev, {
@@ -353,6 +354,9 @@ export default function AskAIModal({ isOpen, onClose, onEditTask, onOpenMeeting,
                   ) : (
                     <div className="max-w-[90%] rounded-2xl px-4 py-3 bg-slate-100 dark:bg-neutral-800 text-slate-800 dark:text-neutral-200">
                       {renderAIResponse(msg.content)}
+                      {msg.model && (
+                        <p className="mt-2 text-[10px] text-slate-400 dark:text-neutral-500">Answered by {msg.model}</p>
+                      )}
                     </div>
                   )}
                 </div>
