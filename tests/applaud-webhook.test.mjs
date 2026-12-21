@@ -2,6 +2,7 @@
 // (lib/extract) and the real lib/meeting-store.js / lib/applaud-ingest.mjs / lib/relationships-store.mjs.
 // Covers R16 (payload participants + meeting_source win over Gemini's guess) and R17 (transcript_updated).
 // Contract: docs/applaud-webhook-contract.md. Run with: npm test
+import * as contactsLearn from '../lib/contacts-learn.mjs';
 import * as fullNames from '../lib/full-names.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -66,6 +67,7 @@ async function routeHarness({ env = {}, extracted = EXTRACTED, reattributed = []
     'relationships-store.mjs': relationshipsStore,
     'applaud-ingest.mjs': applaudIngest,
     'full-names.mjs': fullNames,
+    'contacts-learn.mjs': contactsLearn,
     extract: {
       getKnownPeople: async () => [],
       extractWithGemini: async (text, opts) => { geminiCalls.push({ chars: text.length, people: opts?.people, today: opts?.today }); return { extracted }; },

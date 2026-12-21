@@ -24,7 +24,8 @@ import crypto from 'node:crypto';
 import { kv } from '@vercel/kv';
 import { addMeetingWithTasks, findMatchingMeeting, getMeetings, getTasks, getTranscript, saveTranscript, updateMeetings } from '../../lib/meeting-store';
 import { updateTasks } from '../../lib/task-store.mjs';
-import { buildNameIndex, expandTaskNames, fullNamesInUse, teamsRoster } from '../../lib/full-names.mjs';
+import { buildNameIndex, expandTaskNamesWithReport, fullNamesInUse, teamsRoster } from '../../lib/full-names.mjs';
+import { learnContacts } from '../../lib/contacts-learn.mjs';
 import { extractWithGemini, getKnownPeople, buildTaskRecords, reattributeWithGemini } from '../../lib/extract';
 import { applaudMeetingDate, applaudMeetingRecord, applaudTranscriptUpdate, findApplaudDuplicate, hasNamedSpeakerGain, reattributionCandidates, allowedAttributionNames, applyReattribution, applaudParticipants, namedSpeakers } from '../../lib/applaud-ingest.mjs';
 import { recordMeetingSignals } from '../../lib/relationships-store.mjs';
@@ -187,10 +188,17 @@ async function handler(req, res) {
     others: fullNamesInUse((await getTasks()).filter(t => t.userId === userId)),
     minRosterMeetings: 2,
   });
-  const newTasks = expandTaskNames(buildTaskRecords(extracted?.tasks, { userId, meetingId: meeting.id, sourceLabel, createdAt: meeting.processedAt }), nameIndex);
+  const { tasks: newTasks, corrections } = expandTaskNamesWithReport(buildTaskRecords(extracted?.tasks, { userId, meetingId: meeting.id, sourceLabel, createdAt: meeting.processedAt }), nameIndex);
 
   // Transcript is stored in its own key; metadata + tasks are appended to the arrays.
   await addMeetingWithTasks(meeting, newTasks);
+
+  // Teams attendee lists carry real names: people on the list who got a task become contacts, and a
+  // misspelling corrected to one of them becomes an alias (lib/contacts-learn.mjs). Never fails the import.
+  if (meeting.meetingSource === 'teams') {
+    const learned = await learnContacts(kv, { userId, participants: meeting.participants, taskNames: newTasks.flatMap(t => [t.owner, t.person]), corrections, meetingTitle: meeting.title });
+    if (learned.added.length || learned.aliased.length) console.log(`Applaud webhook: contacts added [${learned.added.join(', ')}], aliases learned for [${learned.aliased.join(', ')}]`);
+  }
 
   console.log(`Applaud webhook: extracted ${newTasks.length} tasks from "${meeting.title}"`);
   return res.status(200).json({
@@ -262,6 +270,12 @@ async function handleTranscriptUpdated(req, res, { recording, content, participa
   // transcript already had these names — for meetings whose names landed before this feature existed.
   if (transcriptText && (forceReattribute || hasNamedSpeakerGain(previousText, transcriptText))) {
     body.reattributed = await reattributeMeetingTasks(updated, transcriptText);
+  }
+  // A Recap that arrives after the recording names the people; those who hold a task become contacts.
+  if (updated.meetingSource === 'teams' && updated.userId) {
+    const held = (await getTasks()).filter(t => t.meetingId === updated.id && !t.deleted).flatMap(t => [t.owner, t.person]);
+    const learned = await learnContacts(kv, { userId: updated.userId, participants: updated.participants, taskNames: held, corrections: [], meetingTitle: updated.title });
+    if (learned.added.length) body.contactsAdded = learned.added;
   }
   return res.status(200).json(body);
 }
