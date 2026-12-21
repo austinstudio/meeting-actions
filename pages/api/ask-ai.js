@@ -14,9 +14,10 @@ import { getMeetings, getTasks, getTranscript } from '../../lib/meeting-store';
 import { calendarDate } from '../../lib/calendar-date.mjs';
 import { ASK_LIMITS, buildAskContext, cleanHistory, clipTranscript, parseCitations, selectTranscriptIds } from '../../lib/ask-ai-context.mjs';
 
-// Ask AI uses the Pro model (stronger reasoning over long transcripts than the Flash model that
-// extracts tasks). ASK_AI_MODEL overrides it without a code change.
-const ASK_AI_MODEL = process.env.ASK_AI_MODEL || 'gemini-pro-latest';
+// Ask AI uses Gemini 4 Neon (stronger reasoning over long transcripts than the Flash model that
+// extracts tasks). Not gemini-pro-latest: that alias still points at the older 3.1 Pro line, because
+// the Gemini 4 family dropped the "Pro" name. ASK_AI_MODEL overrides it without a code change.
+const ASK_AI_MODEL = process.env.ASK_AI_MODEL || 'gemini-4-neon';
 
 export const config = { maxDuration: 300 };
 const CALL_TIMEOUT_MS = 60_000;
